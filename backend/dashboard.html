@@ -295,6 +295,42 @@
         const [ragQuery, setRagQuery] = useState('Aurora Studio Ringlight wireless microphone');
         const [ragHits, setRagHits] = useState([]);
         const [updatingOrderId, setUpdatingOrderId] = useState(null);
+        const [copiedForm, setCopiedForm] = useState(false);
+        const [formBaseUrl, setFormBaseUrl] = useState('');
+        const [savingFormUrl, setSavingFormUrl] = useState(false);
+
+        const copyConfirmFormLink = (orderId) => {
+          const base = (formBaseUrl || window.location.origin).trim().replace(/\/+$/, '');
+          const isGoogleForm = base.includes('docs.google.com/forms') || base.includes('forms.gle/');
+          const url = isGoogleForm
+            ? base
+            : base + '/confirm' + (orderId ? '/' + encodeURIComponent(orderId) : '');
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).catch(() => {});
+          }
+          setCopiedForm(orderId || 'all');
+          setTimeout(() => setCopiedForm(false), 2000);
+        };
+
+        const saveFormBaseUrl = async (ev) => {
+          ev.preventDefault();
+          const trimmed = (formBaseUrl || '').trim();
+          if (!trimmed) return;
+          setSavingFormUrl(true);
+          try {
+            const res = await fetch('/api/settings/form-url', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ public_base_url: trimmed })
+            });
+            if (res.ok) {
+              const d = await res.json();
+              setFormBaseUrl(d.public_base_url || trimmed);
+            }
+          } finally {
+            setSavingFormUrl(false);
+          }
+        };
 
         const refresh = async () => {
           try {
@@ -319,6 +355,12 @@
 
         useEffect(() => {
           refresh();
+          fetch('/api/settings/form-url')
+            .then((r) => r.json())
+            .then((d) => {
+              if (d?.public_base_url) setFormBaseUrl(d.public_base_url);
+            })
+            .catch(() => {});
           const id = setInterval(refresh, 4000);
           return () => clearInterval(id);
         }, []);
@@ -502,7 +544,68 @@
             h(
               'div',
               { className: 'card' },
-              h('h3', { style: { marginTop: 0, color: '#ddd6fe' } }, 'Livestream Customer Orders (' + orders.length + ')'),
+              h(
+                'div',
+                { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' } },
+                h('h3', { style: { margin: 0, color: '#ddd6fe' } }, 'Livestream Customer Orders (' + orders.length + ')'),
+                h(
+                  'div',
+                  { style: { display: 'flex', gap: 6 } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'action-confirm',
+                      style: { background: '#4f46e5' },
+                      onClick: () => copyConfirmFormLink(null)
+                    },
+                    copiedForm === 'all' ? 'Copied Form Link ✓' : 'Copy Form Link'
+                  ),
+                  h(
+                    'a',
+                    {
+                      href: '/confirm',
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      style: {
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        background: '#334155',
+                        color: '#e2e8f0',
+                        textDecoration: 'none'
+                      }
+                    },
+                    'Open Form ↗'
+                  )
+                )
+              ),
+              h(
+                'form',
+                {
+                  onSubmit: saveFormBaseUrl,
+                  style: { display: 'flex', gap: 6, marginBottom: 8, alignItems: 'center' }
+                },
+                h('input', {
+                  value: formBaseUrl,
+                  placeholder: 'Public Form Base URL (VD: http://127.0.0.1:8000 hoặc https://xxx.trycloudflare.com)',
+                  style: { fontSize: 11, padding: '5px 8px' },
+                  onChange: (ev) => setFormBaseUrl(ev.target.value)
+                }),
+                h(
+                  'button',
+                  {
+                    type: 'submit',
+                    className: 'action-confirm',
+                    style: { background: '#4f46e5', whiteSpace: 'nowrap' },
+                    disabled: savingFormUrl || !(formBaseUrl || '').trim()
+                  },
+                  savingFormUrl ? 'Saving...' : 'Save URL'
+                )
+              ),
               h(
                 'div',
                 { style: { maxHeight: 320, overflowY: 'auto' } },
@@ -549,12 +652,55 @@
                       },
                       h(
                         'div',
-                        { style: { fontSize: 11, color: '#94a3b8' } },
+                        {
+                          style: {
+                            fontSize: 11,
+                            color: String(o.shipping_address || '').toLowerCase().includes('pending')
+                              ? '#fcd34d'
+                              : '#a7f3d0'
+                          }
+                        },
                         'Total: $' + Number(o.total_amount).toFixed(2) + ' • ' + o.shipping_address
                       ),
                       h(
                         'div',
-                        { style: { display: 'flex', gap: 6, flexShrink: 0 } },
+                        { style: { display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center' } },
+                        (o.status === 'pending' || String(o.shipping_address || '').toLowerCase().includes('pending')) &&
+                        o.status !== 'cancelled'
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'action-confirm',
+                                style: { background: '#334155' },
+                                onClick: () => copyConfirmFormLink(o.order_id)
+                              },
+                              copiedForm === o.order_id ? 'Copied ✓' : 'Copy Link'
+                            )
+                          : null,
+                        (o.status === 'pending' || String(o.shipping_address || '').toLowerCase().includes('pending')) &&
+                        o.status !== 'cancelled'
+                          ? h(
+                              'a',
+                              {
+                                href: '/confirm/' + encodeURIComponent(o.order_id),
+                                target: '_blank',
+                                rel: 'noopener noreferrer',
+                                style: {
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  padding: '4px 8px',
+                                  borderRadius: 6,
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  background: '#4f46e5',
+                                  color: '#ffffff',
+                                  textDecoration: 'none'
+                                }
+                              },
+                              'Form ↗'
+                            )
+                          : null,
                         o.status === 'pending'
                           ? h(
                               'button',

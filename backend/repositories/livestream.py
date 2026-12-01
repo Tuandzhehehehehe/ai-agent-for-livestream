@@ -337,6 +337,7 @@ class OrderRepository(BaseTenantRepository[OrderDocument]):
             ctx,
             order.order_id,
             {
+                "customer_name": order.customer_name,
                 "status": order.status,
                 "payment_status": order.payment_status,
                 "items": [item.model_dump(mode="python") for item in order.items],

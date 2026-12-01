@@ -5,6 +5,8 @@ from collections import Counter, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
+import hmac
+import json
 import logging
 import os
 from pathlib import Path
@@ -12,9 +14,12 @@ import re
 import time
 from typing import Any, Literal
 import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -152,6 +157,30 @@ class OrderUpdateStatusRequest(BaseModel):
     notes: str | None = None
 
 
+class FormUrlSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    public_base_url: str = Field(min_length=4, max_length=500)
+
+
+class OrderConfirmFormRequest(BaseModel):
+    """Customer order confirmation submitted via built-in /confirm form or Google Form webhook."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: str | None = Field(default=None, max_length=128)
+    customer_handle: str | None = Field(default=None, max_length=256)
+    customer_email: str | None = Field(default=None, max_length=256)
+    google_id_token: str | None = Field(default=None, max_length=4096)
+    customer_name: str | None = Field(default=None, max_length=256)
+    phone: str = Field(min_length=6, max_length=64)
+    shipping_address: str = Field(min_length=4, max_length=500)
+    note: str | None = Field(default=None, max_length=500)
+    quantity: int | None = Field(default=None, ge=1, le=20)
+    item_quantities: dict[str, int] | None = None
+    source: Literal["web_form", "google_form"] | None = None
+
+
 def _to_safe_id(raw_id: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._@-]+", "_", raw_id.strip()).strip("_")
     if not cleaned:
@@ -178,8 +207,9 @@ def _strip_accents(text: str) -> str:
 _BOT_ECHO_PATTERN = re.compile(
     r"^\s*(?:🤖|\[AI\])"
     r"|Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!"
+    r"|Updated\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+"
     r"|Đã\s+(?:tạo|chốt|cập\s+nhật)\s+đơn\s+#ORD-(?:LIVE|DEMO)-\d+"
-    r"|^(?:@[A-Za-z0-9_.-]+\s+)?(?:Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|Draft:\s*Order\s+#ORD-|Bản\s+nháp:\s*Đã\s+(?:tạo|chốt|cập\s+nhật)\s+đơn\s+#ORD-)"
+    r"|^(?:@[A-Za-z0-9_.-]+\s+)?(?:Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|Draft:\s*(?:Order|Updated\s+Order)\s+#ORD-|Bản\s+nháp:\s*Đã\s+(?:tạo|chốt|cập\s+nhật)\s+đơn\s+#ORD-)"
     r"|the\s+catalog\s+lists\s+\d+\s+simulated\s+units\s+for"
     r"|có\s+giá\s+niêm\s+yết\s+là\s+\$\d+\.\d{2}\s*\((?:còn|hiện)",
     re.IGNORECASE,
@@ -225,9 +255,20 @@ _INFO_INQUIRY_PATTERN = re.compile(
     r"\b(?:how\s+much|what\s+is|what\s+are|how\s+long|when\s+will|where\s+is|is\s+it\s+in\s+stock|in\s+stock\s*\?|do\s+you\s+have\s+any|giá\s+bao\s+nhiêu|gia\s+bao\s+nhieu|bao\s+nhiêu\s+tiền|bao\s+nhieu\s+tien|giá\s+sao|gia\s+sao|còn\s+hàng\s+không|con\s+hang\s+khong|còn\s+không|con\s+khong|hết\s+hàng\s+chưa|het\s+hang\s+chua|phí\s+ship|phi\s+ship|tiền\s+ship|tien\s+ship|ship\s+bao\s+(?:nhiêu|nhieu|lâu|lau)|giao\s+bao\s+lâu|giao\s+bao\s+lau|có\s+freeship\s+không|co\s+freeship\s+khong)\b",
     re.IGNORECASE,
 )
-_PHONE_PATTERN = re.compile(r"(?<!\d)(?:\+84|0)\d(?:[\s.\-]?\d){7,9}(?!\d)")
+_PHONE_PATTERN = re.compile(
+    r"(?<!\d)(?:\+84|0)\d(?:[\s.\-/_]?\d){7,9}(?!\d)"
+    r"|(?<![A-Za-z0-9])[oO]\s*[2-9](?:[\s.\-/_]?\d){7,9}(?!\d)"
+    r"|\b(?:không|khong|ko)\s+[2-9](?:[\s.\-/_]?\d){7,9}(?!\d)"
+    r"|(?<!\d)\+\d{1,3}[\s.\-/_]?\d{2,4}[\s.\-/_]?\d{3,4}[\s.\-/_]?\d{3,4}(?!\d)"
+    r"|(?<!\d)\d{3}[\s.\-/_]\d{3}[\s.\-/_]\d{4}(?!\d)",
+    re.IGNORECASE,
+)
+_LABELED_PHONE_PATTERN = re.compile(
+    r"\b(?:sđt|sdt|số\s+điện\s+thoại|so\s+dien\s+thoai|điện\s+thoại|dien\s+thoai|phone(?:\s+number)?|tel|mobile|call)\b\s*(?:is|là|la)?\s*[:\-]?\s*((?:\+|(?:không|khong|ko)\s+|[oO]\s*)?\d(?:[\s.\-/_]?\d){7,11})(?!\d)",
+    re.IGNORECASE,
+)
 _ADDRESS_MARKER_START_PATTERN = re.compile(
-    r"\b(?:địa\s+chỉ|dia\s+chi|đ/c|d/c|address|giao\s+tới|giao\s+toi|giao\s+đến|giao\s+den|giao\s+về|giao\s+ve|ship\s+to|ship\s+tới|ship\s+toi|nhận\s+tại|nhan\s+tai)\b\s*[:\-]?\s*",
+    r"\b(?:địa\s+chỉ|dia\s+chi|đ/c|d/c|address|shipping\s+address|deliver\s+to|delivery\s+to|live\s+at|giao\s+tới|giao\s+toi|giao\s+đến|giao\s+den|giao\s+về|giao\s+ve|ship\s+to|ship\s+tới|ship\s+toi|nhận\s+tại|nhan\s+tai)\b\s*(?:is|là|la)?\s*[:\-]?\s*",
     re.IGNORECASE,
 )
 _ORDER_CLAUSE_BOUNDARY_IN_ADDRESS_PATTERN = re.compile(
@@ -321,12 +362,48 @@ def _is_vietnamese_text(text: str) -> bool:
     return bool(_VIETNAMESE_CHAR_PATTERN.search(text))
 
 
+def _normalize_phone_digits(raw: str) -> str:
+    cleaned = raw.strip()
+    cleaned = re.sub(r"^(?:không|khong|ko)\s+", "0", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^[oO]\s*", "0", cleaned)
+    return re.sub(r"[\s.\-/_]+", "", cleaned)
+
+
 def _extract_phone_number(text: str) -> str | None:
     m = _PHONE_PATTERN.search(text)
-    if not m:
-        return None
-    normalized = re.sub(r"[\s.\-]+", "", m.group(0))
-    return normalized
+    if m:
+        return _normalize_phone_digits(m.group(0))
+    lm = _LABELED_PHONE_PATTERN.search(text)
+    if lm:
+        return _normalize_phone_digits(lm.group(1))
+    return None
+
+
+def _looks_like_standalone_address(text: str) -> bool:
+    """Detect an unlabeled street/location address (e.g. '123 Nguyen Hue, District 1, HCM') for an open order."""
+    cleaned = text.strip()
+    if len(cleaned) < 6 or len(cleaned) > 250 or "?" in cleaned or "？" in cleaned:
+        return False
+    if _DEFERRED_OR_INVALID_ADDRESS_PATTERN.search(cleaned) or _DEFERRED_OR_INVALID_ADDRESS_PATTERN.search(
+        _strip_accents(cleaned)
+    ):
+        return False
+    if _INFO_INQUIRY_PATTERN.search(cleaned) or _INFO_INQUIRY_PATTERN.search(_strip_accents(cleaned)):
+        return False
+    if _is_pure_compliment(cleaned):
+        return False
+    dataset = load_synthetic_data()
+    if _find_all_products_in_text(cleaned, dataset.products):
+        return False
+    has_location_hint = bool(
+        _ADDRESS_LOCATION_HINT_PATTERN.search(cleaned)
+        or _ADDRESS_LOCATION_HINT_PATTERN.search(_strip_accents(cleaned))
+    )
+    has_street_number = bool(
+        re.search(r"\b\d+[A-Za-z]?(?:/\d+[A-Za-z]?)?\s+[A-Za-zÀ-ỹ]{2,}", cleaned)
+    )
+    word_count = len(cleaned.split())
+    return (has_location_hint and word_count >= 2) or (has_street_number and word_count >= 3)
 
 
 def _locate_address_span(text: str) -> tuple[str | None, tuple[int, int] | None]:
@@ -386,8 +463,9 @@ def _locate_address_span(text: str) -> tuple[str | None, tuple[int, int] | None]
         return None, span
 
     cleaned_addr = _PHONE_PATTERN.sub(" ", raw_addr)
+    cleaned_addr = _LABELED_PHONE_PATTERN.sub(" ", cleaned_addr)
     cleaned_addr = re.sub(
-        r"\b(?:sđt|sdt|số\s+điện\s+thoại|so\s+dien\s+thoai|điện\s+thoại|dien\s+thoai|phone|tel|liên\s+hệ|lien\s+he)\b\s*[:\-]?",
+        r"\b(?:sđt|sdt|số\s+điện\s+thoại|so\s+dien\s+thoai|điện\s+thoại|dien\s+thoai|phone(?:\s+number)?|tel|mobile|liên\s+hệ|lien\s+he)\b\s*[:\-]?",
         " ",
         cleaned_addr,
         flags=re.IGNORECASE,
@@ -410,6 +488,7 @@ def _strip_shipping_and_phone_spans(text: str) -> str:
     else:
         without_addr = text
     without_phone = _PHONE_PATTERN.sub(" ", without_addr)
+    without_phone = _LABELED_PHONE_PATTERN.sub(" ", without_phone)
     without_labels = re.sub(
         r"\b(?:sđt|sdt|số\s+điện\s+thoại|so\s+dien\s+thoai|điện\s+thoại|dien\s+thoai|phone|tel|địa\s+chỉ|dia\s+chi)\b\s*[:\-]?",
         " ",
@@ -1027,6 +1106,21 @@ def create_app(
     )
     in_memory_stock_sold: dict[str, int] = {}
     order_lock = asyncio.Lock()
+    form_settings: dict[str, str] = {
+        "public_base_url": os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").strip().rstrip("/"),
+        "google_form_url": os.getenv("ORDER_CONFIRM_GOOGLE_FORM_URL", "").strip(),
+    }
+
+    def _build_order_confirm_url(order_id: str) -> str:
+        custom_gf = form_settings.get("google_form_url", "").strip()
+        if custom_gf:
+            return custom_gf
+        base = form_settings.get("public_base_url", "http://127.0.0.1:8000").strip().rstrip("/")
+        if not base:
+            base = "http://127.0.0.1:8000"
+        if "/confirm" in base:
+            return base
+        return f"{base}/confirm/{order_id}"
 
     def _upsert_recent_comment(item: ClassifiedLiveComment) -> None:
         for idx, existing in enumerate(recent_comments):
@@ -1556,6 +1650,7 @@ def create_app(
     )
     vector_store = get_vector_rag_store()
     dashboard_path = Path(__file__).resolve().parent / "dashboard.html"
+    confirm_form_path = Path(__file__).resolve().parent / "order_confirm_form.html"
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     @app.get("/dashboard", response_class=HTMLResponse)
@@ -1563,6 +1658,13 @@ def create_app(
         if dashboard_path.is_file():
             return HTMLResponse(dashboard_path.read_text(encoding="utf-8"))
         return HTMLResponse("<h1>Livestream AI Backend is running</h1>")
+
+    @app.get("/confirm", response_class=HTMLResponse)
+    @app.get("/confirm/{order_id}", response_class=HTMLResponse)
+    def serve_order_confirm_form(order_id: str | None = None) -> HTMLResponse:
+        if confirm_form_path.is_file():
+            return HTMLResponse(confirm_form_path.read_text(encoding="utf-8"))
+        return HTMLResponse("<h1>Order Confirmation Form unavailable</h1>", status_code=404)
 
     @app.get("/health")
     async def health() -> dict[str, str | int | bool | None]:
@@ -1670,15 +1772,37 @@ def create_app(
             _sync_live_order(ord_doc)
             return ord_doc
 
-        async def _find_viewer_pending_orders(handle: str) -> list[OrderDocument]:
+        def _needs_shipping_info(ord_doc: OrderDocument) -> bool:
+            addr_low = (ord_doc.shipping_address or "").strip().lower()
+            return (
+                not addr_low
+                or addr_low.startswith("pending")
+                or "(phone: pending)" in addr_low
+            )
+
+        async def _find_viewer_pending_orders(
+            handle: str,
+            *,
+            include_confirmed_missing_shipping: bool = False,
+        ) -> list[OrderDocument]:
             candidates: list[OrderDocument] = []
             seen_ord_ids: set[str] = set()
-            for o in live_orders:
+
+            def _eligible(o: OrderDocument) -> bool:
+                if o.customer_handle.casefold() != handle.casefold():
+                    return False
+                if o.status == "pending":
+                    return True
                 if (
-                    o.customer_handle.casefold() == handle.casefold()
-                    and o.status == "pending"
-                    and o.order_id not in seen_ord_ids
+                    include_confirmed_missing_shipping
+                    and o.status == "confirmed"
+                    and _needs_shipping_info(o)
                 ):
+                    return True
+                return False
+
+            for o in live_orders:
+                if _eligible(o) and o.order_id not in seen_ord_ids:
                     candidates.append(o)
                     seen_ord_ids.add(o.order_id)
             if facade is not None:
@@ -1687,11 +1811,7 @@ def create_app(
                         tenant_ctx, customer_handle=handle, limit=20
                     )
                     for o in db_cust_orders:
-                        if (
-                            o.customer_handle.casefold() == handle.casefold()
-                            and o.status == "pending"
-                            and o.order_id not in seen_ord_ids
-                        ):
+                        if _eligible(o) and o.order_id not in seen_ord_ids:
                             candidates.append(o)
                             seen_ord_ids.add(o.order_id)
                 except DatabaseError:
@@ -1897,24 +2017,28 @@ def create_app(
                         items_desc = ", ".join(
                             f"{it.quantity}x {it.product_name}" for it in order_doc.items
                         )
+                        short_items_desc = (
+                            items_desc if len(items_desc) <= 46 else f"{items_desc[:43].rstrip()}..."
+                        )
+                        confirm_url = _build_order_confirm_url(order_doc.order_id)
                         if is_vi:
                             status_note = (
                                 "Đã xác nhận giao hàng COD."
                                 if order_doc.status == "confirmed"
-                                else "Vui lòng nhắn SĐT & địa chỉ nhận hàng."
+                                else f"Điền SĐT & địa chỉ tại: {confirm_url}"
                             )
                             confirm_text = (
-                                f"Bản nháp: Đã tạo đơn #{order_doc.order_id} ({items_desc}, tổng ${order_doc.total_amount:.2f}). {status_note}"
+                                f"Bản nháp: Đã tạo đơn #{order_doc.order_id} ({short_items_desc}, tổng ${order_doc.total_amount:.2f}). {status_note}"
                             )
                         else:
                             status_note = (
                                 "Confirmed COD."
                                 if order_doc.status == "confirmed"
-                                else "Please reply with phone & shipping address."
+                                else f"Confirm phone & address: {confirm_url}"
                             )
                             confirm_text = (
-                                f"Draft: Order #{order_doc.order_id} created! {items_desc} "
-                                f"(total ${order_doc.total_amount:.2f}). {status_note}"
+                                f"Draft: Order #{order_doc.order_id} created! {short_items_desc} "
+                                f"(${order_doc.total_amount:.2f}). {status_note}"
                             )
                         result.auto_order = order_doc.model_dump(mode="json")
                         result.lead_score = 98
@@ -1939,30 +2063,37 @@ def create_app(
                             is_draft=True,
                         )
         elif can_attempt_order:
-            # Check if viewer is replying with standalone phone / shipping address for their existing pending order
+            # Check if viewer is replying with standalone phone / shipping address for their existing open order
             follow_phone = _extract_phone_number(payload.text)
             follow_addr = _extract_shipping_address(payload.text)
             if follow_phone and not follow_addr:
                 rem = _PHONE_PATTERN.sub(" ", payload.text)
+                rem = _LABELED_PHONE_PATTERN.sub(" ", rem)
                 rem = re.sub(
-                    r"\b(?:sđt|sdt|số\s+điện\s+thoại|so\s+dien\s+thoai|điện\s+thoại|dien\s+thoai|phone|tel|của\s+mình|của\s+em)\b\s*[:\-]?",
+                    r"\b(?:sđt|sdt|số\s+điện\s+thoại|so\s+dien\s+thoai|điện\s+thoại|dien\s+thoai|phone(?:\s+number)?|tel|mobile|my|is|là|la|của\s+mình|của\s+em|confirm|xác\s+nhận|xac\s+nhan|địa\s+chỉ|dia\s+chi|address|and|và|va)\b\s*[:\-]?",
                     " ",
                     rem,
                     flags=re.IGNORECASE,
                 )
                 rem = re.sub(r"\s+", " ", rem).strip(" ,;:-.")
-                if len(rem) >= 6 and re.search(
-                    r"\b(?:\d+\s+\S+|quận|quan|q\.?\d+|phường|phuong|huyện|huyen|đường|duong|ngõ|ngo|tp\b|hcm|hà\s+nội|ha\s+noi)\b",
-                    rem,
-                    flags=re.IGNORECASE,
-                ):
+                if len(rem) >= 4 and "?" not in rem and "？" not in rem:
                     follow_addr = rem
 
-            if follow_phone or follow_addr:
+            maybe_standalone_addr = (
+                not follow_phone
+                and not follow_addr
+                and _looks_like_standalone_address(payload.text)
+            )
+            if follow_phone or follow_addr or maybe_standalone_addr:
                 async with order_lock:
                     clean_handle = payload.sender.strip() or "@viewer"
-                    pending_list = await _find_viewer_pending_orders(clean_handle)
+                    pending_list = await _find_viewer_pending_orders(
+                        clean_handle,
+                        include_confirmed_missing_shipping=True,
+                    )
                     if pending_list:
+                        if maybe_standalone_addr and not follow_addr:
+                            follow_addr = payload.text.strip(" ,;:-.")
                         target_ord = _apply_shipping_update_to_order(
                             pending_list[0],
                             follow_phone,
@@ -1978,7 +2109,9 @@ def create_app(
                                     target_ord.order_id,
                                     exc,
                                 )
-                        is_vi = _is_vietnamese_text(payload.text) or bool(follow_phone)
+                        is_vi = _is_vietnamese_text(payload.text) or _is_vietnamese_text(
+                            target_ord.notes or ""
+                        )
                         items_desc = ", ".join(
                             f"{it.quantity}x {it.product_name}" for it in target_ord.items
                         )
@@ -1986,7 +2119,11 @@ def create_app(
                             status_note = (
                                 "Đã xác nhận thông tin giao hàng COD."
                                 if target_ord.status == "confirmed"
-                                else "Vui lòng bổ sung đủ cả SĐT và địa chỉ nhận hàng."
+                                else (
+                                    "Vui lòng bổ sung SĐT (VD: o912 345 678 để tránh YouTube ẩn tin)."
+                                    if "(Phone: pending)" in (target_ord.shipping_address or "")
+                                    else "Vui lòng bổ sung địa chỉ nhận hàng."
+                                )
                             )
                             confirm_text = (
                                 f"Bản nháp: Đã cập nhật đơn #{target_ord.order_id} ({items_desc}, tổng ${target_ord.total_amount:.2f}). {status_note}"
@@ -1995,7 +2132,11 @@ def create_app(
                             status_note = (
                                 "Confirmed COD with shipping details."
                                 if target_ord.status == "confirmed"
-                                else "Please provide both phone and shipping address."
+                                else (
+                                    "Please reply with phone (e.g. o912 345 678 to avoid YouTube filter)."
+                                    if "(Phone: pending)" in (target_ord.shipping_address or "")
+                                    else "Please reply with your shipping address."
+                                )
                             )
                             confirm_text = (
                                 f"Draft: Updated Order #{target_ord.order_id} ({items_desc}, total ${target_ord.total_amount:.2f}). {status_note}"
@@ -2430,6 +2571,564 @@ def create_app(
                     c.auto_order = order_dump
 
             return {"updated": True, "order": order_dump}
+
+    def _is_order_locked_for_confirm(order_doc: OrderDocument) -> bool:
+        if order_doc.status in {
+            "cancelled",
+            "packing",
+            "shipped",
+            "delivered",
+            "refund_requested",
+            "refunded",
+        }:
+            return True
+        if order_doc.status == "confirmed":
+            addr_low = (order_doc.shipping_address or "").strip().lower()
+            has_shipping = (
+                bool(addr_low)
+                and not addr_low.startswith("pending")
+                and "(phone: pending)" not in addr_low
+            )
+            if has_shipping or "[confirmed_via:" in (order_doc.notes or ""):
+                return True
+        return False
+
+    def _mask_handle(raw: str) -> str:
+        clean = (raw or "").strip()
+        if not clean:
+            return "***"
+        prefix = "@" if clean.startswith("@") else ""
+        body = clean.lstrip("@")
+        if len(body) <= 4:
+            return f"{prefix}{body[:1]}***"
+        return f"{prefix}{body[:3]}***{body[-3:]}"
+
+    def _mask_shipping_info(raw: str) -> str:
+        clean = (raw or "").strip()
+        if not clean or clean.lower().startswith("pending"):
+            return "Pending customer phone & shipping address"
+        masked = re.sub(
+            r"(\d{3})\d{3,6}(\d{3})",
+            r"\1****\2",
+            clean,
+        )
+        addr_part = re.sub(r"\s*\(Phone:[^)]*\)\s*$", "", masked).strip()
+        phone_match = re.search(r"\(Phone:\s*([^)]+)\)", masked)
+        phone_display = f" (Phone: {phone_match.group(1).strip()})" if phone_match else ""
+        if len(addr_part) > 10:
+            addr_part = f"{addr_part[:6]}***{addr_part[-4:]}"
+        return f"{addr_part}{phone_display}"
+
+    def _normalize_account_key(val: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "", (val or "").strip().lstrip("@").casefold())
+
+    def _verify_google_id_token_sync(id_token: str, expected_client_id: str) -> str:
+        url = (
+            "https://oauth2.googleapis.com/tokeninfo?id_token="
+            + urllib.parse.quote(id_token.strip(), safe="")
+        )
+        try:
+            with urllib.request.urlopen(url, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "code": "invalid_google_token",
+                    "message": "Không thể xác thực tài khoản Google. Vui lòng đăng nhập lại.",
+                },
+            ) from exc
+        if str(data.get("aud", "")).strip() != expected_client_id:
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "code": "invalid_google_audience",
+                    "message": "Token Google không hợp lệ cho ứng dụng này.",
+                },
+            )
+        email = str(data.get("email", "")).strip().lower()
+        email_verified = str(data.get("email_verified", "")).strip().lower() == "true"
+        if not email or not email_verified:
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "code": "unverified_google_email",
+                    "message": "Tài khoản Google chưa xác minh email.",
+                },
+            )
+        return email
+
+    async def _public_order_summary(
+        order_doc: OrderDocument,
+        *,
+        reveal_sensitive: bool = False,
+    ) -> dict[str, Any]:
+        facade: StoreDatabaseFacade | None = getattr(app.state, "db", None)
+        dataset = load_synthetic_data()
+        default_stock_by_id = {p.id: p.stock_quantity for p in dataset.products}
+        addr_low = (order_doc.shipping_address or "").strip().lower()
+        needs_shipping = (
+            not addr_low
+            or addr_low.startswith("pending")
+            or "(phone: pending)" in addr_low
+        )
+        is_locked = _is_order_locked_for_confirm(order_doc)
+        enriched_items: list[dict[str, Any]] = []
+        for it in order_doc.items:
+            item_dict = it.model_dump(mode="json")
+            avail_extra = await _get_live_stock(
+                facade,
+                it.product_id,
+                default_stock_by_id.get(it.product_id, 20),
+            )
+            item_dict["available_extra_stock"] = avail_extra
+            item_dict["max_quantity"] = max(it.quantity, min(20, avail_extra + it.quantity))
+            enriched_items.append(item_dict)
+        if reveal_sensitive:
+            shipping_display = (
+                order_doc.shipping_address
+                if not needs_shipping
+                else "Pending customer phone & shipping address"
+            )
+        elif is_locked and not needs_shipping:
+            shipping_display = _mask_shipping_info(order_doc.shipping_address or "")
+        else:
+            shipping_display = "Pending customer phone & shipping address"
+
+        return {
+            "order_id": order_doc.order_id,
+            "customer_name": (
+                order_doc.customer_name if reveal_sensitive else _mask_handle(order_doc.customer_handle or order_doc.customer_name)
+            ),
+            "customer_handle": (
+                order_doc.customer_handle if reveal_sensitive else _mask_handle(order_doc.customer_handle)
+            ),
+            "status": order_doc.status,
+            "payment_status": order_doc.payment_status,
+            "is_locked": is_locked,
+            "requires_google_signin": bool(os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()),
+            "items": enriched_items,
+            "subtotal": order_doc.subtotal,
+            "shipping_fee": order_doc.shipping_fee,
+            "total_amount": order_doc.total_amount,
+            "currency": order_doc.currency,
+            "needs_shipping_info": needs_shipping,
+            "shipping_address": shipping_display,
+        }
+
+    async def _lookup_order_for_confirmation(
+        *,
+        order_id: str | None = None,
+        customer_handle: str | None = None,
+    ) -> OrderDocument | None:
+        facade: StoreDatabaseFacade | None = getattr(app.state, "db", None)
+        cleaned_oid = (order_id or "").strip().lstrip("#").strip()
+        if cleaned_oid:
+            oid_upper = _to_safe_id(cleaned_oid.upper())
+            if facade is not None:
+                try:
+                    found = await facade.orders.get_by_id(tenant_ctx, oid_upper)
+                    if found is not None:
+                        return found
+                except DatabaseError:
+                    pass
+                try:
+                    all_orders = await facade.orders.list_orders(tenant_ctx, limit=500)
+                    for o in all_orders:
+                        if o.order_id.casefold() == cleaned_oid.casefold():
+                            return o
+                except DatabaseError:
+                    pass
+            for o in live_orders:
+                if o.order_id.casefold() == cleaned_oid.casefold():
+                    return o
+
+        cleaned_handle = (customer_handle or "").strip()
+        if cleaned_handle:
+            norm_no_at = cleaned_handle.lstrip("@").casefold()
+
+            def _handle_matches(o: OrderDocument) -> bool:
+                return (
+                    o.customer_handle.lstrip("@").casefold() == norm_no_at
+                    or o.customer_name.lstrip("@").casefold() == norm_no_at
+                )
+
+            def _is_open_for_confirm(o: OrderDocument) -> bool:
+                if o.status == "pending":
+                    return True
+                addr_low = (o.shipping_address or "").strip().lower()
+                return o.status == "confirmed" and (
+                    not addr_low or addr_low.startswith("pending") or "(phone: pending)" in addr_low
+                )
+
+            candidates: list[OrderDocument] = []
+            seen_ids: set[str] = set()
+            if facade is not None:
+                try:
+                    db_orders = await facade.orders.list_orders(tenant_ctx, limit=500)
+                    for o in db_orders:
+                        if _handle_matches(o) and o.order_id not in seen_ids:
+                            candidates.append(o)
+                            seen_ids.add(o.order_id)
+                except DatabaseError:
+                    pass
+            for o in live_orders:
+                if _handle_matches(o) and o.order_id not in seen_ids:
+                    candidates.append(o)
+                    seen_ids.add(o.order_id)
+
+            open_candidates = [o for o in candidates if _is_open_for_confirm(o)]
+            if open_candidates:
+                return open_candidates[0]
+            active_candidates = [o for o in candidates if o.status != "cancelled"]
+            if active_candidates:
+                return active_candidates[0]
+        return None
+
+    async def _confirm_order_from_form(
+        payload: OrderConfirmFormRequest,
+        *,
+        default_source: Literal["web_form", "google_form"],
+    ) -> dict[str, Any]:
+        if not (payload.order_id or "").strip() and not (payload.customer_handle or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "missing_order_identifier",
+                    "message": "Please provide an Order ID (e.g. ORD-LIVE-0009) or your YouTube @handle.",
+                },
+            )
+
+        norm_phone = _normalize_phone_digits(payload.phone)
+        digit_only_phone = re.sub(r"\D+", "", norm_phone)
+        if len(digit_only_phone) < 8 or len(digit_only_phone) > 15:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_phone",
+                    "message": "Please enter a valid phone number (8-15 digits).",
+                },
+            )
+
+        clean_addr = re.sub(r"\s+", " ", payload.shipping_address).strip(" ,;:-.")
+        if len(clean_addr) < 4:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_address",
+                    "message": "Please enter a complete shipping address.",
+                },
+            )
+
+        source_label = payload.source or default_source
+        facade: StoreDatabaseFacade | None = getattr(app.state, "db", None)
+        async with order_lock:
+            target_order = await _lookup_order_for_confirmation(
+                order_id=payload.order_id,
+                customer_handle=payload.customer_handle,
+            )
+            if target_order is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "code": "order_not_found",
+                        "message": "No matching livestream order found. Please check your Order ID or YouTube @handle.",
+                    },
+                )
+            if target_order.status == "cancelled":
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "order_cancelled",
+                        "message": f"Đơn hàng #{target_order.order_id} đã bị hủy và không thể xác nhận.",
+                    },
+                )
+            if _is_order_locked_for_confirm(target_order):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "order_already_confirmed",
+                        "message": f"Đơn hàng #{target_order.order_id} đã được xác nhận và khóa, không thể chỉnh sửa hoặc gửi lại.",
+                    },
+                )
+
+            # Verify buyer email / Google account matches the ordering account
+            google_client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+            verified_email: str | None = None
+            if google_client_id and source_label == "web_form":
+                if not payload.google_id_token:
+                    raise HTTPException(
+                        status_code=401,
+                        detail={
+                            "code": "google_signin_required",
+                            "message": "Vui lòng đăng nhập đúng tài khoản Google đã đặt hàng để xác nhận đơn.",
+                        },
+                    )
+                verified_email = await asyncio.to_thread(
+                    _verify_google_id_token_sync,
+                    payload.google_id_token,
+                    google_client_id,
+                )
+            else:
+                raw_email = (payload.customer_email or "").strip().lower()
+                if not raw_email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", raw_email):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "code": "buyer_email_required",
+                            "message": "Vui lòng nhập đúng địa chỉ email tài khoản đã đặt hàng (VD: ten_kenh@gmail.com).",
+                        },
+                    )
+                verified_email = raw_email
+
+            stored_email: str | None = None
+            if facade is not None:
+                try:
+                    cust_doc = await facade.customers.get_by_id(tenant_ctx, target_order.customer_id)
+                    if cust_doc and cust_doc.notes:
+                        em_match = re.search(r"\[buyer_email:([^\]]+)\]", cust_doc.notes)
+                        if em_match:
+                            stored_email = em_match.group(1).strip().lower()
+                except DatabaseError:
+                    pass
+
+            if stored_email:
+                email_authorized = verified_email == stored_email
+            else:
+                email_local = verified_email.split("@", 1)[0]
+                norm_email_local = _normalize_account_key(email_local)
+                expected_keys = {
+                    k
+                    for k in (
+                        _normalize_account_key(target_order.customer_handle),
+                        _normalize_account_key(target_order.customer_name),
+                    )
+                    if k
+                }
+                email_authorized = bool(norm_email_local and norm_email_local in expected_keys)
+
+            if not email_authorized:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "unauthorized_buyer_account",
+                        "message": "Email không khớp với tài khoản đã đặt đơn hàng này. Chỉ đúng tài khoản đặt hàng mới được xác nhận!",
+                    },
+                )
+
+            # Optional customer-selected quantity updates (products & order_id remain strictly locked)
+            requested_qty_map: dict[str, int] = {}
+            if payload.item_quantities:
+                for pid, raw_q in payload.item_quantities.items():
+                    q_int = int(raw_q)
+                    if q_int < 1 or q_int > 20:
+                        raise HTTPException(
+                            status_code=422,
+                            detail={
+                                "code": "invalid_quantity",
+                                "message": "Số lượng mỗi sản phẩm phải từ 1 đến 20.",
+                            },
+                        )
+                    requested_qty_map[str(pid).strip()] = q_int
+            elif payload.quantity is not None and len(target_order.items) == 1:
+                requested_qty_map[target_order.items[0].product_id] = int(payload.quantity)
+
+            if requested_qty_map:
+                dataset = load_synthetic_data()
+                default_stock_by_id = {p.id: p.stock_quantity for p in dataset.products}
+                planned_deltas: list[tuple[OrderItemSnapshot, int, int]] = []
+                for it in target_order.items:
+                    if it.product_id in requested_qty_map:
+                        new_qty = requested_qty_map[it.product_id]
+                        delta = new_qty - it.quantity
+                        if delta > 0:
+                            avail = await _get_live_stock(
+                                facade,
+                                it.product_id,
+                                default_stock_by_id.get(it.product_id, 20),
+                            )
+                            if delta > avail:
+                                max_allowed = avail + it.quantity
+                                raise HTTPException(
+                                    status_code=409,
+                                    detail={
+                                        "code": "insufficient_stock",
+                                        "message": f"Số lượng {it.product_name} vượt quá tồn kho (tối đa đặt được {max_allowed} sản phẩm).",
+                                    },
+                                )
+                        planned_deltas.append((it, new_qty, delta))
+
+                if planned_deltas:
+                    for it, new_qty, delta in planned_deltas:
+                        it.quantity = new_qty
+                        it.line_total = round(float(it.unit_price) * new_qty, 2)
+                        if delta != 0:
+                            in_memory_stock_sold[it.product_id] = max(
+                                0, in_memory_stock_sold.get(it.product_id, 0) + delta
+                            )
+                            if facade is not None:
+                                try:
+                                    await facade.products.adjust_inventory_quantity(
+                                        tenant_ctx,
+                                        product_id=it.product_id,
+                                        delta_on_hand=-delta,
+                                    )
+                                except DatabaseError as exc:
+                                    logger.warning(
+                                        "Failed to adjust stock for order %s item %s: %s",
+                                        target_order.order_id,
+                                        it.product_id,
+                                        exc,
+                                    )
+                    new_subtotal = round(sum(float(it.line_total) for it in target_order.items), 2)
+                    new_shipping_fee = 0.0 if new_subtotal >= 30.0 else 4.99
+                    target_order.subtotal = new_subtotal
+                    target_order.shipping_fee = new_shipping_fee
+                    target_order.total_amount = round(
+                        new_subtotal + new_shipping_fee - float(target_order.discount_amount or 0.0),
+                        2,
+                    )
+
+            target_order.shipping_address = f"{clean_addr} (Phone: {norm_phone})"[:500]
+            target_order.status = "confirmed"
+            if target_order.payment_status == "unpaid":
+                target_order.payment_status = "cod"
+            if payload.customer_name and payload.customer_name.strip():
+                target_order.customer_name = payload.customer_name.strip()[:256]
+
+            note_parts: list[str] = [f"[confirmed_via:{source_label}]", f"[buyer_email:{verified_email}]"]
+            if payload.note and payload.note.strip():
+                note_parts.append(f"Customer note: {payload.note.strip()}")
+            if target_order.notes:
+                note_parts.append(target_order.notes)
+            target_order.notes = " ".join(note_parts).strip()[:1000]
+
+            for idx, existing_ord in enumerate(live_orders):
+                if existing_ord.order_id == target_order.order_id:
+                    live_orders[idx] = target_order
+                    break
+            else:
+                live_orders.insert(0, target_order)
+
+            if facade is not None:
+                try:
+                    target_order = await facade.orders.upsert_order(tenant_ctx, target_order)
+                    cust_existing = await facade.customers.get_by_id(tenant_ctx, target_order.customer_id)
+                    if cust_existing is not None:
+                        email_tag = f"[buyer_email:{verified_email}]"
+                        prev_notes = cust_existing.notes or ""
+                        if email_tag not in prev_notes:
+                            cust_existing.notes = f"{email_tag} {prev_notes}".strip()[:2000]
+                        await facade.customers.upsert_customer_profile(tenant_ctx, cust_existing)
+                except DatabaseError as exc:
+                    logger.warning(
+                        "Failed to persist form confirmation for order %s: %s",
+                        target_order.order_id,
+                        exc,
+                    )
+
+            order_dump = target_order.model_dump(mode="json")
+            for c in recent_comments:
+                if c.auto_order and c.auto_order.get("order_id") == target_order.order_id:
+                    c.auto_order = order_dump
+
+            return {
+                "confirmed": True,
+                "source": source_label,
+                "order": await _public_order_summary(target_order, reveal_sensitive=True),
+            }
+
+    @app.get("/api/orders/public-config")
+    async def get_public_order_form_config() -> dict[str, Any]:
+        client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+        return {
+            "google_oauth_client_id": client_id,
+            "requires_google_signin": bool(client_id),
+        }
+
+    @app.get("/api/orders/lookup")
+    async def lookup_public_order(
+        order_id: str | None = Query(default=None),
+        customer_handle: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        found = await _lookup_order_for_confirmation(
+            order_id=order_id,
+            customer_handle=customer_handle,
+        )
+        if found is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "order_not_found",
+                    "message": "No matching order found.",
+                },
+            )
+        return {"found": True, "order": await _public_order_summary(found)}
+
+    @app.get("/api/orders/{order_id}/public")
+    async def get_public_order(order_id: str) -> dict[str, Any]:
+        found = await _lookup_order_for_confirmation(order_id=order_id)
+        if found is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "order_not_found",
+                    "message": f"Order {order_id} not found.",
+                },
+            )
+        return {"found": True, "order": await _public_order_summary(found)}
+
+    @app.get("/api/settings/form-url")
+    async def get_form_url_settings() -> dict[str, str]:
+        return {
+            "public_base_url": form_settings["google_form_url"] or form_settings["public_base_url"],
+            "sample_confirm_url": _build_order_confirm_url("ORD-LIVE-0001"),
+        }
+
+    @app.post("/api/settings/form-url")
+    async def update_form_url_settings(payload: FormUrlSettingsRequest) -> dict[str, str]:
+        cleaned = payload.public_base_url.strip().rstrip("/")
+        if not cleaned.startswith(("http://", "https://")):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_url",
+                    "message": "URL must start with http:// or https://",
+                },
+            )
+        if "docs.google.com/forms" in cleaned or "forms.gle/" in cleaned:
+            form_settings["google_form_url"] = cleaned
+        else:
+            form_settings["google_form_url"] = ""
+            form_settings["public_base_url"] = cleaned
+        return {
+            "public_base_url": form_settings["google_form_url"] or form_settings["public_base_url"],
+            "sample_confirm_url": _build_order_confirm_url("ORD-LIVE-0001"),
+        }
+
+    @app.post("/api/orders/confirm")
+    async def confirm_order_via_web_form(
+        payload: OrderConfirmFormRequest,
+    ) -> dict[str, Any]:
+        return await _confirm_order_from_form(payload, default_source="web_form")
+
+    @app.post("/api/webhooks/google-form/confirm-order")
+    async def confirm_order_via_google_form_webhook(
+        payload: OrderConfirmFormRequest,
+        x_webhook_secret: str | None = Header(default=None, alias="X-Webhook-Secret"),
+    ) -> dict[str, Any]:
+        expected_secret = os.getenv("GOOGLE_FORM_WEBHOOK_SECRET", "").strip()
+        if expected_secret:
+            provided = (x_webhook_secret or "").strip()
+            if not provided or not hmac.compare_digest(provided, expected_secret):
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "code": "invalid_webhook_secret",
+                        "message": "Invalid or missing X-Webhook-Secret header.",
+                    },
+                )
+        return await _confirm_order_from_form(payload, default_source="google_form")
 
     @app.post("/api/store/seed")
     async def trigger_seed() -> dict[str, Any]:

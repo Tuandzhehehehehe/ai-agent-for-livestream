@@ -39,8 +39,10 @@ async function resolveTargetTabIds(explicitTabId, senderTabId) {
   }
 }
 
+const storage = chrome.storage.local;
+
 chrome.tabs.onRemoved.addListener((tabId) => {
-  chrome.storage.session.remove([stateKey(tabId), autoReplyKey(tabId)]).catch(() => {});
+  storage.remove([stateKey(tabId), autoReplyKey(tabId)]).catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -54,7 +56,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         tabIds.forEach((id) => {
           updates[stateKey(id)] = enabled;
         });
-        await chrome.storage.session.set(updates);
+        await storage.set(updates);
         await Promise.all(
           tabIds.map((id) =>
             chrome.tabs
@@ -78,7 +80,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         tabIds.forEach((id) => {
           updates[autoReplyKey(id)] = autoReply;
         });
-        await chrome.storage.session.set(updates);
+        await storage.set(updates);
         await Promise.all(
           tabIds.map((id) =>
             chrome.tabs
@@ -102,7 +104,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (typeof primaryId === 'number') {
           keys.push(stateKey(primaryId), autoReplyKey(primaryId));
         }
-        const result = await chrome.storage.session.get(keys);
+        const result = await storage.get(keys);
         const hasTabEnabled =
           typeof primaryId === 'number' &&
           typeof result[stateKey(primaryId)] === 'boolean';
@@ -110,17 +112,21 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           typeof primaryId === 'number' &&
           typeof result[autoReplyKey(primaryId)] === 'boolean';
 
+        // Default ON when never explicitly disabled, and persist across extension reloads.
+        const resolvedEnabled = hasTabEnabled
+          ? result[stateKey(primaryId)]
+          : result[GLOBAL_ENABLED_KEY] !== false;
+        const resolvedAutoReply = hasTabAutoReply
+          ? result[autoReplyKey(primaryId)]
+          : result[GLOBAL_AUTO_REPLY_KEY] !== false;
+
         sendResponse({
-          enabled: hasTabEnabled
-            ? result[stateKey(primaryId)]
-            : Boolean(result[GLOBAL_ENABLED_KEY]),
-          autoReply: hasTabAutoReply
-            ? result[autoReplyKey(primaryId)]
-            : Boolean(result[GLOBAL_AUTO_REPLY_KEY])
+          enabled: resolvedEnabled,
+          autoReply: resolvedAutoReply
         });
       })
       .catch(() => {
-        sendResponse({ enabled: false, autoReply: false });
+        sendResponse({ enabled: true, autoReply: true });
       });
     return true;
   }
@@ -155,14 +161,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     keys.push(stateKey(senderTabId));
   }
 
-  chrome.storage.session
+  storage
     .get(keys)
     .then(async (result) => {
       const tabEnabled =
         typeof senderTabId === 'number' &&
         typeof result[stateKey(senderTabId)] === 'boolean'
           ? result[stateKey(senderTabId)]
-          : Boolean(result[GLOBAL_ENABLED_KEY]);
+          : result[GLOBAL_ENABLED_KEY] !== false;
       if (!tabEnabled) {
         sendResponse({ success: false, disabled: true });
         return;

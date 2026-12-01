@@ -27,6 +27,7 @@
   let popover = null;
   let selectedId = null;
   let chatRaf = null;
+  let chatWatchdogId = null;
   let playerRaf = null;
   let playerBtn = null;
 
@@ -116,7 +117,7 @@
       return true;
     }
     if (
-      /(?:Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!|Đã\s+tạo\s+đơn\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+cập\s+nhật\s+đơn\s+#ORD-(?:LIVE|DEMO)-\d+|Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|the\s+catalog\s+lists\s+\d+\s+simulated\s+units|có\s+giá\s+niêm\s+yết\s+là\s+\$\d)/i.test(
+      /(?:Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!|Updated\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+tạo\s+đơn\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+cập\s+nhật\s+đơn\s+#ORD-(?:LIVE|DEMO)-\d+|Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|the\s+catalog\s+lists\s+\d+\s+simulated\s+units|có\s+giá\s+niêm\s+yết\s+là\s+\$\d)/i.test(
         text
       )
     ) {
@@ -139,10 +140,11 @@
     return truncateAtWordBoundary(full, 195);
   }
 
-  function updateCommentSendStatus(commentId, status) {
+  function updateCommentSendStatus(commentId, status, errorDetail = '') {
     if (!commentId || !aiMessages.has(commentId)) return;
     const rec = aiMessages.get(commentId);
     rec.chat_send_status = status;
+    rec.chat_send_error = errorDetail || '';
     aiMessages.set(commentId, rec);
     upsertChip(rec);
     if (selectedId === commentId && popover && !popover.hidden) {
@@ -163,8 +165,49 @@
     return document;
   }
 
+  function isElementVisible(node) {
+    if (!node || !node.isConnected) return false;
+    if (node.hidden || node.getAttribute?.('aria-hidden') === 'true') return false;
+    const style = node.ownerDocument?.defaultView?.getComputedStyle?.(node);
+    if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) {
+      return false;
+    }
+    const rect = node.getBoundingClientRect?.();
+    return Boolean(rect && rect.width > 0 && rect.height > 0);
+  }
+
+  function findSendButton(chatDoc, inputRenderer) {
+    const scope =
+      inputRenderer ||
+      chatDoc.querySelector('yt-live-chat-message-input-renderer') ||
+      chatDoc;
+
+    // Strictly target #send-button (never match generic yt-icon-button#button which hits the emoji picker!)
+    const sendContainer =
+      scope.querySelector('#send-button') ||
+      chatDoc.querySelector('yt-live-chat-message-input-renderer #send-button');
+
+    if (sendContainer) {
+      const btn = sendContainer.querySelector(
+        'button, yt-button-shape button, [role="button"]'
+      );
+      if (btn) return btn;
+      if (sendContainer.matches?.('button, [role="button"]')) return sendContainer;
+    }
+
+    return (
+      scope.querySelector(
+        'button[aria-label="Send"], button[aria-label="Gửi"], button[aria-label*="Send" i]'
+      ) || null
+    );
+  }
+
   function setEditableTextModern(chatDoc, inputEl, text) {
+    inputEl.click();
     inputEl.focus();
+    inputEl.dispatchEvent(
+      new FocusEvent('focusin', { bubbles: true, composed: true })
+    );
     inputEl.dispatchEvent(
       new InputEvent('beforeinput', {
         bubbles: true,
@@ -174,17 +217,22 @@
         inputType: 'insertText'
       })
     );
-    inputEl.textContent = text;
     try {
       const sel = chatDoc.getSelection?.();
+      const range = chatDoc.createRange();
+      range.selectNodeContents(inputEl);
+      range.deleteContents();
+      const textNode = chatDoc.createTextNode(text);
+      range.insertNode(textNode);
+      range.setStartAfter(textNode);
+      range.collapse(true);
       if (sel) {
-        const range = chatDoc.createRange();
-        range.selectNodeContents(inputEl);
-        range.collapse(false);
         sel.removeAllRanges();
         sel.addRange(range);
       }
-    } catch (_) {}
+    } catch (_) {
+      inputEl.textContent = text;
+    }
     inputEl.dispatchEvent(
       new InputEvent('input', {
         bubbles: true,
@@ -204,6 +252,22 @@
         composed: true
       })
     );
+  }
+
+  function dispatchEnterSubmit(inputEl) {
+    const enterInit = {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true,
+      composed: true
+    };
+    inputEl.focus();
+    inputEl.dispatchEvent(new KeyboardEvent('keydown', enterInit));
+    inputEl.dispatchEvent(new KeyboardEvent('keypress', enterInit));
+    inputEl.dispatchEvent(new KeyboardEvent('keyup', enterInit));
   }
 
   function processNextQueuedChatReply() {
@@ -227,7 +291,11 @@
     if (restricted || !inputEl || inputEl.getAttribute('contenteditable') === 'false') {
       const failedItem = chatSendQueue.shift();
       if (failedItem?.commentId) {
-        updateCommentSendStatus(failedItem.commentId, 'blocked_or_restricted');
+        updateCommentSendStatus(
+          failedItem.commentId,
+          'blocked_or_restricted',
+          restricted ? 'Chat is restricted (Slow Mode / Subscribers-only / Logged out).' : 'Live chat input field not available.'
+        );
       }
       if (chatSendQueue.length) {
         setTimeout(processNextQueuedChatReply, CHAT_SEND_COOLDOWN_MS);
@@ -251,14 +319,10 @@
     setEditableTextModern(chatDoc, inputEl, text);
 
     setTimeout(() => {
-      const sendButton =
-        inputRenderer?.querySelector(
-          '#send-button button, yt-button-renderer#send-button button, yt-icon-button#button button'
-        ) ||
-        chatDoc.querySelector('yt-live-chat-message-input-renderer #send-button button');
-
+      const sendButton = findSendButton(chatDoc, inputRenderer);
       const canClickSend = Boolean(
         sendButton &&
+        isElementVisible(sendButton) &&
         !sendButton.disabled &&
         sendButton.getAttribute('aria-disabled') !== 'true'
       );
@@ -266,17 +330,7 @@
       if (canClickSend) {
         sendButton.click();
       } else {
-        inputEl.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'Enter',
-            code: 'Enter',
-            keyCode: 13,
-            which: 13,
-            bubbles: true,
-            cancelable: true,
-            composed: true
-          })
-        );
+        dispatchEnterSubmit(inputEl);
       }
 
       let attempts = 0;
@@ -294,31 +348,41 @@
           return;
         }
         if (attempts < maxAttempts && !errorToast) {
-          if (attempts === 2) {
-            const retryBtn =
-              inputRenderer?.querySelector(
-                '#send-button button, yt-button-renderer#send-button button, yt-icon-button#button button'
-              ) ||
-              chatDoc.querySelector('yt-live-chat-message-input-renderer #send-button button');
-            if (retryBtn && !retryBtn.disabled && retryBtn.getAttribute('aria-disabled') !== 'true') {
+          if (attempts === 2 || attempts === 4) {
+            const retryBtn = findSendButton(chatDoc, inputRenderer);
+            if (
+              retryBtn &&
+              isElementVisible(retryBtn) &&
+              !retryBtn.disabled &&
+              retryBtn.getAttribute('aria-disabled') !== 'true'
+            ) {
               retryBtn.click();
+            } else {
+              dispatchEnterSubmit(inputEl);
             }
           }
-          setTimeout(verifySent, 220);
+          setTimeout(verifySent, 250);
           return;
         }
         if (remaining === text) {
           inputEl.textContent = '';
           inputEl.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
         }
-        updateCommentSendStatus(commentId, errorToast ? 'blocked_or_restricted' : 'failed');
+        const failDetail = errorToast
+          ? (errorToast.textContent || 'YouTube rejected message (Slow Mode / rate limit).').trim()
+          : 'YouTube did not submit the message from #send-button.';
+        updateCommentSendStatus(
+          commentId,
+          errorToast ? 'blocked_or_restricted' : 'failed',
+          failDetail
+        );
         isProcessingChatQueue = false;
         if (chatSendQueue.length) {
           setTimeout(processNextQueuedChatReply, CHAT_SEND_COOLDOWN_MS);
         }
       };
-      setTimeout(verifySent, 250);
-    }, 150);
+      setTimeout(verifySent, 260);
+    }, 200);
   }
 
   function enqueueYouTubeLiveChatReply(commentId, messageText) {
@@ -334,21 +398,39 @@
     return true;
   }
 
+  function markExtensionNeedsTabReload() {
+    const collectorBtn = document.querySelector(
+      `#${CHAT_TOOLBAR_ID} .livestream-ai-toolbar-toggle[data-toggle="collector"]`
+    );
+    if (collectorBtn) {
+      collectorBtn.textContent = 'Reload Tab ↻';
+      collectorBtn.setAttribute('aria-pressed', 'false');
+    }
+  }
+
   // Safely communicate with the extension runtime.
   function sendRuntimeMessage(message, callback) {
     try {
-      if (!chrome.runtime?.id) return;
+      if (!chrome.runtime?.id) {
+        markExtensionNeedsTabReload();
+        if (callback) callback(null, new Error('Extension context invalidated'));
+        return;
+      }
 
       chrome.runtime.sendMessage(message, (response) => {
         try {
           const error = chrome.runtime.lastError;
+          if (error && /context invalidated/i.test(String(error.message || ''))) {
+            markExtensionNeedsTabReload();
+          }
           if (callback) callback(response, error || null);
         } catch (_) {
           // Extension context may have been invalidated.
         }
       });
-    } catch (_) {
-      // Extension context is no longer available.
+    } catch (err) {
+      markExtensionNeedsTabReload();
+      if (callback) callback(null, err);
     }
   }
 
@@ -589,11 +671,7 @@
       );
     }
 
-    if (record.needs_human_review) {
-      badges.appendChild(
-        el('span', 'livestream-ai-popover-badge is-review', 'Needs Review')
-      );
-    } else if (record.answer_draft?.status === 'answered') {
+    if (record.answer_draft?.answer || record.reason) {
       badges.appendChild(
         el('span', 'livestream-ai-popover-badge is-answered', 'Draft Ready')
       );
@@ -647,13 +725,14 @@
     if (reason) {
       threadList.appendChild(el('div', 'livestream-ai-popover-reason', reason));
     }
+    if (record.chat_send_error) {
+      threadList.appendChild(
+        el('div', 'livestream-ai-popover-reason', `Chat Send Error: ${record.chat_send_error}`)
+      );
+    }
 
-    const draftText = record.answer_draft?.answer || '';
-    const hasReadyDraft =
-      record.answer_draft?.status === 'answered' &&
-      !record.needs_human_review &&
-      !record.answer_draft?.needs_human_review &&
-      Boolean(draftText);
+    const draftText = record.answer_draft?.answer || record.reason || '';
+    const hasReadyDraft = Boolean(draftText);
 
     const replies = Array.isArray(record.thread_messages) && record.thread_messages.length
       ? record.thread_messages
@@ -838,7 +917,24 @@
   function onComment(node) {
     if (!isEnabled || node.nodeType !== 1) return;
 
-    if (
+    let msgNode = node;
+    if (node.matches?.('yt-live-chat-auto-mod-message-renderer')) {
+      msgNode = node.querySelector(
+        'yt-live-chat-text-message-renderer, yt-live-chat-paid-message-renderer'
+      );
+      const hasContent =
+        msgNode &&
+        msgNode.querySelector('#author-name')?.innerText?.trim() &&
+        extractCommentText(msgNode.querySelector('#message'));
+      if (!hasContent) {
+        const tries = Number(node.dataset?.aiAutoModTries || 0);
+        if (tries < 2 && node.isConnected) {
+          if (node.dataset) node.dataset.aiAutoModTries = String(tries + 1);
+          setTimeout(() => onComment(node), tries === 0 ? 250 : 600);
+        }
+        return;
+      }
+    } else if (
       !node.matches?.(
         'yt-live-chat-text-message-renderer, yt-live-chat-paid-message-renderer'
       )
@@ -846,14 +942,21 @@
       return;
     }
 
-    const sender = node.querySelector('#author-name')?.innerText?.trim();
-    const text = extractCommentText(node.querySelector('#message'));
-    const authorType = node.getAttribute('author-type') || 'viewer';
+    const sender = msgNode.querySelector('#author-name')?.innerText?.trim();
+    const text = extractCommentText(msgNode.querySelector('#message'));
+    const authorType = msgNode.getAttribute('author-type') || 'viewer';
 
-    if (!sender || !text) return;
-    if (isBotOrEchoComment(node, text, authorType)) return;
+    if (!sender || !text) {
+      const tries = Number(node.dataset?.aiHydrateTries || 0);
+      if (tries < 2 && node.isConnected) {
+        if (node.dataset) node.dataset.aiHydrateTries = String(tries + 1);
+        setTimeout(() => onComment(node), tries === 0 ? 200 : 500);
+      }
+      return;
+    }
+    if (isBotOrEchoComment(msgNode, text, authorType)) return;
 
-    const rawId = node.id || `${sender}-${text}-${Date.now()}`;
+    const rawId = msgNode.id || node.id || `${sender}-${text}-${Date.now()}`;
     const id = rawId.replace(/[^A-Za-z0-9._@-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 128) || `c_${Date.now()}`;
 
     if (seenIds.has(id)) return;
@@ -861,7 +964,7 @@
     seenIds.add(id);
 
     const avatarUrl =
-      node.querySelector('#author-photo img, #img')?.getAttribute('src') || '';
+      msgNode.querySelector('#author-photo img, #img')?.getAttribute('src') || '';
 
     sendRuntimeMessage(
       {
@@ -903,17 +1006,17 @@
         aiMessages.set(cid, record);
         upsertChip(record);
 
+        const rawAutoReply = record.answer_draft?.answer || record.reason || '';
         if (
           isAutoReplyEnabled &&
           !autoRepliedIds.has(cid) &&
-          record.answer_draft?.status === 'answered' &&
-          !record.needs_human_review &&
-          !record.answer_draft?.needs_human_review &&
-          record.answer_draft?.answer
+          rawAutoReply
         ) {
           autoRepliedIds.add(cid);
-          const chatReply = formatPublicChatReply(sender, record.answer_draft.answer);
-          enqueueYouTubeLiveChatReply(cid, chatReply);
+          const chatReply = formatPublicChatReply(sender, rawAutoReply);
+          if (chatReply) {
+            enqueueYouTubeLiveChatReply(cid, chatReply);
+          }
         }
 
         if (selectedId === cid && popover && !popover.hidden) {
@@ -975,6 +1078,19 @@
 
     syncChatDom();
 
+    if (chatWatchdogId === null) {
+      chatWatchdogId = setInterval(() => {
+        if (!isEnabled) return;
+        const currentContainer = document.querySelector(
+          'yt-live-chat-item-list-renderer #items, #item-scroller #items'
+        );
+        if (currentContainer && currentContainer !== observedContainer) {
+          syncChatDom();
+        }
+        ensureChatToolbar();
+      }, 1500);
+    }
+
     if (structureObserver) return;
 
     structureObserver = new MutationObserver((mutations) => {
@@ -1014,6 +1130,10 @@
   function stopChatCollection() {
     if (chatRaf !== null) {
       cancelAnimationFrame(chatRaf);
+    }
+    if (chatWatchdogId !== null) {
+      clearInterval(chatWatchdogId);
+      chatWatchdogId = null;
     }
 
     chatRaf = null;

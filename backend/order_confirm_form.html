@@ -1,0 +1,933 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xác Nhận Đơn Hàng Livestream (COD)</title>
+  <style>
+    :root {
+      --bg: #f3effb;
+      --card: #ffffff;
+      --accent: #673ab7;
+      --accent-dark: #512da8;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --locked-bg: #f8fafc;
+      --locked-border: #cbd5e1;
+      --ok-bg: #ecfdf5;
+      --ok-border: #10b981;
+      --ok-text: #065f46;
+      --err-bg: #fef2f2;
+      --err-border: #ef4444;
+      --err-text: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 12px 48px;
+      font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 640px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px 24px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+    .header-card {
+      border-top: 10px solid var(--accent);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+      font-weight: 700;
+      color: #111827;
+    }
+    .subtitle {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .req {
+      color: #dc2626;
+      margin-left: 3px;
+    }
+    .field-label {
+      display: block;
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: #111827;
+    }
+    .field-hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin: -4px 0 10px;
+    }
+    input[type="text"],
+    input[type="email"],
+    input[type="tel"],
+    textarea {
+      width: 100%;
+      border: none;
+      border-bottom: 1.5px solid #d1d5db;
+      padding: 8px 2px;
+      font-size: 15px;
+      color: var(--text);
+      background: transparent;
+      outline: none;
+      transition: border-color 0.2s;
+      font-family: inherit;
+    }
+    input:focus,
+    textarea:focus {
+      border-bottom: 2px solid var(--accent);
+    }
+    textarea {
+      resize: vertical;
+      min-height: 54px;
+    }
+    .locked-card {
+      border-left: 4px solid var(--accent);
+      background: #faf7ff;
+    }
+    .locked-card.confirmed {
+      border-left-color: var(--ok-border);
+      background: var(--ok-bg);
+    }
+    .locked-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .locked-note {
+      font-size: 12px;
+      color: #6b7280;
+      margin-top: 2px;
+    }
+    .readonly-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 520px) {
+      .readonly-grid { grid-template-columns: 1fr; }
+    }
+    .readonly-box {
+      background: var(--locked-bg);
+      border: 1px solid var(--locked-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      user-select: text;
+    }
+    .readonly-box-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #64748b;
+      font-weight: 700;
+      margin-bottom: 3px;
+    }
+    .readonly-box-value {
+      font-size: 15px;
+      font-weight: 700;
+      color: #0f172a;
+      word-break: break-word;
+    }
+    .items-readonly {
+      background: var(--locked-bg);
+      border: 1px solid var(--locked-border);
+      border-radius: 8px;
+      padding: 10px 14px;
+    }
+    .items-list {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      font-size: 14px;
+      color: #111827;
+    }
+    .items-list li {
+      margin-bottom: 4px;
+    }
+    .qty-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fafafa;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .qty-prod-name {
+      font-weight: 600;
+      font-size: 14px;
+      color: #111827;
+    }
+    .qty-prod-meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .qty-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .qty-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #111827;
+      font-size: 18px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+    .qty-btn:hover:not(:disabled) {
+      background: #ede9fe;
+      border-color: var(--accent);
+      color: var(--accent-dark);
+    }
+    .qty-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .qty-input {
+      width: 58px !important;
+      text-align: center;
+      border: 1.5px solid #cbd5e1 !important;
+      border-radius: 6px;
+      padding: 5px 4px !important;
+      font-size: 15px;
+      font-weight: 700;
+      background: #ffffff !important;
+    }
+    .total-line {
+      font-weight: 700;
+      font-size: 15px;
+      color: #111827;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .row-lookup {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .row-lookup > div {
+      flex: 1;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 22px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .btn-primary:hover {
+      background: var(--accent-dark);
+    }
+    .btn-secondary {
+      background: #ede9fe;
+      color: var(--accent-dark);
+      padding: 8px 14px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .btn-secondary:hover {
+      background: #ddd6fe;
+    }
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .badge.confirmed {
+      background: #d1fae5;
+      color: #065f46;
+    }
+    .badge.cancelled {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    .alert {
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert.error {
+      background: var(--err-bg);
+      border: 1px solid var(--err-border);
+      color: var(--err-text);
+    }
+    .alert.success {
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok-text);
+    }
+    .locked-banner {
+      background: var(--ok-bg);
+      border: 1.5px solid var(--ok-border);
+      color: var(--ok-text);
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 14px;
+    }
+    .locked-banner.cancelled {
+      background: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+    .google-verified-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #d1fae5;
+      color: #065f46;
+      font-size: 13px;
+      font-weight: 600;
+      margin-top: 8px;
+    }
+    .footer-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-top: 8px;
+    }
+    .clear-link {
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 6px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card header-card">
+      <h1>Xác Nhận Đơn Hàng Livestream (COD)</h1>
+      <p class="subtitle">
+        Chỉ đúng tài khoản email đã đặt hàng trên YouTube Live mới được xác nhận đơn này.
+        Sau khi xác nhận thành công, đơn hàng sẽ được khóa vĩnh viễn để ngăn chỉnh sửa hoặc đặt trùng.
+      </p>
+    </div>
+
+    <div id="alertBox" class="alert"></div>
+
+    <!-- Lookup section: ONLY shown on generic /confirm when no order has been locked yet -->
+    <div id="lookupSection" class="card">
+      <label class="field-label" for="lookupOrderInput">
+        Tra cứu đơn hàng của bạn
+      </label>
+      <div class="field-hint">Nhập Mã đơn hàng (VD: ORD-LIVE-0010) hoặc tên kênh YouTube (@handle) bạn đã đặt hàng</div>
+      <div class="row-lookup" style="margin-bottom: 12px;">
+        <div>
+          <input id="lookupOrderInput" type="text" placeholder="Mã đơn hàng (VD: ORD-LIVE-0010)" autocomplete="off" />
+        </div>
+        <button id="lookupBtn" type="button" class="btn btn-secondary">Kiểm tra đơn</button>
+      </div>
+      <div>
+        <input id="lookupHandleInput" type="text" placeholder="Hoặc nhập tên kênh YouTube (VD: @minhduyhoang9118)" autocomplete="username" />
+      </div>
+    </div>
+
+    <!-- Read-only locked order info card: Order ID & Product Names CANNOT be edited -->
+    <div id="lockedOrderCard" class="card locked-card hidden">
+      <div class="locked-header">
+        <div>
+          <strong style="font-size: 16px; color: #111827;">🔒 Thông tin đơn hàng (Mã đơn &amp; tên hàng không thể chỉnh sửa)</strong>
+          <div class="locked-note">Tổng tiền và phí ship (Freeship đơn từ $30.00) tự động cập nhật theo số lượng bạn chọn</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span id="previewBadge" class="badge">pending</span>
+          <button id="changeOrderBtn" type="button" class="clear-link hidden">Đổi đơn</button>
+        </div>
+      </div>
+
+      <div class="readonly-grid">
+        <div class="readonly-box">
+          <div class="readonly-box-label">Mã đơn hàng (Cố định)</div>
+          <div id="lockedOrderId" class="readonly-box-value">—</div>
+        </div>
+        <div class="readonly-box">
+          <div class="readonly-box-label">Tài khoản đặt hàng (đã ẩn bớt)</div>
+          <div id="lockedHandle" class="readonly-box-value">—</div>
+        </div>
+      </div>
+
+      <div class="items-readonly">
+        <div class="readonly-box-label">Tên sản phẩm đã chốt (Cố định)</div>
+        <ul id="lockedItems" class="items-list"></ul>
+        <div id="lockedTotal" class="total-line"></div>
+      </div>
+      <div id="lockedShippingCurrent" style="font-size: 13px; color: #4b5563; margin-top: 10px;"></div>
+    </div>
+
+    <!-- Shown when order is ALREADY confirmed or cancelled: form is strictly locked -->
+    <div id="alreadyLockedBanner" class="locked-banner hidden">
+      <strong id="lockedBannerTitle" style="font-size: 16px; display: block; margin-bottom: 4px;">
+        🔒 Đơn hàng này đã được xác nhận và khóa
+      </strong>
+      <div id="lockedBannerDesc" style="font-size: 14px;">
+        Đơn hàng đã hoàn tất xác nhận thông tin giao hàng COD và đã được khóa lại. Không thể gửi lại hoặc chỉnh sửa từ đường link này.
+      </div>
+    </div>
+
+    <!-- Customer editable fields: ONLY visible while order is open (not locked) -->
+    <form id="confirmForm" class="hidden">
+      <div class="card">
+        <label class="field-label" for="emailInput">
+          1. Xác minh Email tài khoản đặt hàng <span class="req">*</span>
+        </label>
+        <div class="field-hint">
+          Nhập đúng email của tài khoản YouTube đã chốt đơn (VD: <code>ten_kenh@gmail.com</code>). Tài khoản khác sẽ bị từ chối.
+        </div>
+        <div id="googleSignInWrap" class="hidden" style="margin-bottom: 10px;">
+          <div id="googleSignInBtn"></div>
+          <div id="googleVerifiedBadge" class="google-verified-pill hidden"></div>
+        </div>
+        <input id="emailInput" name="customer_email" type="email" required placeholder="your_youtube_account@gmail.com" autocomplete="email" />
+      </div>
+
+      <div class="card">
+        <label class="field-label">
+          2. Chọn số lượng muốn mua <span class="req">*</span>
+        </label>
+        <div class="field-hint">Bạn có thể tăng/giảm số lượng theo tồn kho thực tế (Freeship cho đơn từ $30.00)</div>
+        <div id="quantityControls"></div>
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="nameInput">
+          3. Họ và tên người nhận
+        </label>
+        <input id="nameInput" name="customer_name" type="text" placeholder="Nguyễn Văn A (không bắt buộc)" autocomplete="name" />
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="phoneInput">
+          4. Số điện thoại nhận hàng <span class="req">*</span>
+        </label>
+        <div class="field-hint">Shipper sẽ liên hệ số này khi giao hàng COD</div>
+        <input id="phoneInput" name="phone" type="tel" required placeholder="0912345678" autocomplete="tel" />
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="addressInput">
+          5. Địa chỉ giao hàng chi tiết <span class="req">*</span>
+        </label>
+        <div class="field-hint">Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố</div>
+        <textarea id="addressInput" name="shipping_address" required placeholder="123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh"></textarea>
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="noteInput">
+          6. Ghi chú giao hàng (không bắt buộc)
+        </label>
+        <input id="noteInput" name="note" type="text" placeholder="Ví dụ: Giao giờ hành chính, gọi trước khi giao" />
+      </div>
+
+      <div class="footer-actions">
+        <button id="submitBtn" type="submit" class="btn btn-primary">Xác nhận &amp; khóa đơn hàng COD</button>
+        <button id="resetBtn" type="button" class="clear-link">Xóa thông tin đã nhập</button>
+      </div>
+    </form>
+
+    <div id="successCard" class="card locked-card confirmed hidden">
+      <h2 style="margin: 0 0 8px; color: #065f46; font-size: 20px;">🔒 Đơn hàng đã được xác nhận &amp; khóa thành công!</h2>
+      <p style="margin: 0 0 12px; font-size: 14px; color: #047857;">
+        Thông tin đơn hàng đã được lưu và khóa lại để ngăn người khác truy cập hoặc sửa đổi. Shop sẽ giao hàng COD đúng theo thông tin bên dưới.
+      </p>
+      <div id="successDetails" style="font-size: 14px; color: #1f2937;"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const alertBox = document.getElementById('alertBox');
+      const lookupSection = document.getElementById('lookupSection');
+      const lookupOrderInput = document.getElementById('lookupOrderInput');
+      const lookupHandleInput = document.getElementById('lookupHandleInput');
+      const lookupBtn = document.getElementById('lookupBtn');
+
+      const lockedOrderCard = document.getElementById('lockedOrderCard');
+      const previewBadge = document.getElementById('previewBadge');
+      const changeOrderBtn = document.getElementById('changeOrderBtn');
+      const lockedOrderIdEl = document.getElementById('lockedOrderId');
+      const lockedHandleEl = document.getElementById('lockedHandle');
+      const lockedItemsEl = document.getElementById('lockedItems');
+      const lockedTotalEl = document.getElementById('lockedTotal');
+      const lockedShippingCurrentEl = document.getElementById('lockedShippingCurrent');
+
+      const alreadyLockedBanner = document.getElementById('alreadyLockedBanner');
+      const lockedBannerTitle = document.getElementById('lockedBannerTitle');
+      const lockedBannerDesc = document.getElementById('lockedBannerDesc');
+
+      const form = document.getElementById('confirmForm');
+      const googleSignInWrap = document.getElementById('googleSignInWrap');
+      const googleSignInBtn = document.getElementById('googleSignInBtn');
+      const googleVerifiedBadge = document.getElementById('googleVerifiedBadge');
+      const emailInput = document.getElementById('emailInput');
+      const quantityControlsEl = document.getElementById('quantityControls');
+      const nameInput = document.getElementById('nameInput');
+      const phoneInput = document.getElementById('phoneInput');
+      const addressInput = document.getElementById('addressInput');
+      const noteInput = document.getElementById('noteInput');
+      const submitBtn = document.getElementById('submitBtn');
+      const resetBtn = document.getElementById('resetBtn');
+
+      const successCard = document.getElementById('successCard');
+      const successDetails = document.getElementById('successDetails');
+
+      let lockedOrder = null;
+      let isUrlLocked = false;
+      let selectedQuantities = {};
+      let googleIdToken = '';
+      let requiresGoogleSignIn = false;
+
+      function showAlert(type, message) {
+        alertBox.className = 'alert show ' + type;
+        alertBox.textContent = message;
+      }
+
+      function clearAlert() {
+        alertBox.className = 'alert';
+        alertBox.textContent = '';
+      }
+
+      function decodeJwtPayload(jwt) {
+        try {
+          const base64 = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+          return JSON.parse(atob(base64));
+        } catch (_) {
+          return null;
+        }
+      }
+
+      async function initGoogleSignInIfConfigured() {
+        try {
+          const res = await fetch('/api/orders/public-config');
+          if (!res.ok) return;
+          const cfg = await res.json();
+          const clientId = (cfg.google_oauth_client_id || '').trim();
+          if (!clientId) return;
+          requiresGoogleSignIn = true;
+          googleSignInWrap.classList.remove('hidden');
+          emailInput.readOnly = true;
+          emailInput.placeholder = 'Vui lòng bấm Đăng nhập bằng Google ở trên';
+
+          const script = document.createElement('script');
+          script.src = 'https://accounts.google.com/gsi/client';
+          script.async = true;
+          script.defer = true;
+          script.onload = () => {
+            if (!window.google?.accounts?.id) return;
+            window.google.accounts.id.initialize({
+              client_id: clientId,
+              callback: (response) => {
+                googleIdToken = response.credential || '';
+                const info = decodeJwtPayload(googleIdToken);
+                if (info?.email) {
+                  emailInput.value = info.email;
+                  googleVerifiedBadge.textContent = '✓ Đã đăng nhập Google: ' + info.email;
+                  googleVerifiedBadge.classList.remove('hidden');
+                  clearAlert();
+                }
+              }
+            });
+            window.google.accounts.id.renderButton(googleSignInBtn, {
+              theme: 'outline',
+              size: 'large',
+              text: 'signin_with',
+              width: 280
+            });
+          };
+          document.head.appendChild(script);
+        } catch (_) {}
+      }
+
+      function updateLiveTotals() {
+        if (!lockedOrder) return;
+        let subtotal = 0;
+        lockedItemsEl.innerHTML = '';
+        (lockedOrder.items || []).forEach((it) => {
+          const qty = Number(selectedQuantities[it.product_id] ?? it.quantity ?? 1);
+          const lineTotal = Number(it.unit_price) * qty;
+          subtotal += lineTotal;
+          const li = document.createElement('li');
+          li.textContent =
+            it.product_name +
+            ' — SL: ' +
+            qty +
+            ' ($' +
+            lineTotal.toFixed(2) +
+            ')';
+          lockedItemsEl.appendChild(li);
+        });
+        const shippingFee = subtotal >= 30.0 ? 0.0 : 4.99;
+        const grandTotal = subtotal + shippingFee;
+        const shipLabel =
+          shippingFee === 0
+            ? 'Freeship 🎉'
+            : 'Phí ship: $' + shippingFee.toFixed(2);
+        lockedTotalEl.innerHTML = '';
+        const leftSpan = document.createElement('span');
+        leftSpan.textContent = 'Tổng thanh toán COD (' + shipLabel + ')';
+        const rightSpan = document.createElement('span');
+        rightSpan.style.color = '#512da8';
+        rightSpan.textContent = '$' + grandTotal.toFixed(2);
+        lockedTotalEl.append(leftSpan, rightSpan);
+      }
+
+      function renderQuantityControls(order) {
+        quantityControlsEl.innerHTML = '';
+        (order.items || []).forEach((it) => {
+          const pid = it.product_id;
+          const maxQty = Math.max(1, Number(it.max_quantity || 20));
+          const currentQty = Math.min(maxQty, Math.max(1, Number(selectedQuantities[pid] ?? it.quantity ?? 1)));
+          selectedQuantities[pid] = currentQty;
+
+          const row = document.createElement('div');
+          row.className = 'qty-row';
+
+          const info = document.createElement('div');
+          const nameDiv = document.createElement('div');
+          nameDiv.className = 'qty-prod-name';
+          nameDiv.textContent = it.product_name;
+          const metaDiv = document.createElement('div');
+          metaDiv.className = 'qty-prod-meta';
+          metaDiv.textContent =
+            'Đơn giá: $' + Number(it.unit_price).toFixed(2) + ' • Tối đa: ' + maxQty + ' sản phẩm';
+          info.append(nameDiv, metaDiv);
+
+          const stepper = document.createElement('div');
+          stepper.className = 'qty-stepper';
+
+          const minusBtn = document.createElement('button');
+          minusBtn.type = 'button';
+          minusBtn.className = 'qty-btn';
+          minusBtn.setAttribute('aria-label', 'Giảm số lượng');
+          minusBtn.textContent = '−';
+
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.className = 'qty-input';
+          input.min = '1';
+          input.max = String(maxQty);
+          input.value = String(currentQty);
+
+          const plusBtn = document.createElement('button');
+          plusBtn.type = 'button';
+          plusBtn.className = 'qty-btn';
+          plusBtn.setAttribute('aria-label', 'Tăng số lượng');
+          plusBtn.textContent = '+';
+
+          const syncQty = (nextVal) => {
+            const clamped = Math.min(maxQty, Math.max(1, Math.floor(Number(nextVal) || 1)));
+            selectedQuantities[pid] = clamped;
+            input.value = String(clamped);
+            minusBtn.disabled = clamped <= 1;
+            plusBtn.disabled = clamped >= maxQty;
+            updateLiveTotals();
+          };
+
+          minusBtn.addEventListener('click', () => syncQty(selectedQuantities[pid] - 1));
+          plusBtn.addEventListener('click', () => syncQty(selectedQuantities[pid] + 1));
+          input.addEventListener('change', () => syncQty(input.value));
+          input.addEventListener('input', () => {
+            const parsed = parseInt(input.value, 10);
+            if (!isNaN(parsed) && parsed >= 1 && parsed <= maxQty) {
+              selectedQuantities[pid] = parsed;
+              minusBtn.disabled = parsed <= 1;
+              plusBtn.disabled = parsed >= maxQty;
+              updateLiveTotals();
+            }
+          });
+
+          minusBtn.disabled = currentQty <= 1;
+          plusBtn.disabled = currentQty >= maxQty;
+
+          stepper.append(minusBtn, input, plusBtn);
+          row.append(info, stepper);
+          quantityControlsEl.appendChild(row);
+        });
+      }
+
+      function renderLockedOrder(order, justConfirmed) {
+        lockedOrder = order;
+        if (!order) {
+          lockedOrderCard.classList.add('hidden');
+          form.classList.add('hidden');
+          alreadyLockedBanner.classList.add('hidden');
+          if (!isUrlLocked) lookupSection.classList.remove('hidden');
+          return;
+        }
+
+        selectedQuantities = {};
+        (order.items || []).forEach((it) => {
+          selectedQuantities[it.product_id] = Number(it.quantity || 1);
+        });
+
+        lookupSection.classList.add('hidden');
+        lockedOrderCard.classList.remove('hidden');
+        lockedOrderCard.classList.toggle('confirmed', order.status === 'confirmed');
+        changeOrderBtn.classList.toggle('hidden', isUrlLocked);
+
+        lockedOrderIdEl.textContent = '#' + order.order_id;
+        lockedHandleEl.textContent = order.customer_handle || order.customer_name || '—';
+        previewBadge.textContent = order.status + ' / ' + order.payment_status;
+        previewBadge.className =
+          'badge ' +
+          (order.status === 'confirmed'
+            ? 'confirmed'
+            : order.status === 'cancelled'
+              ? 'cancelled'
+              : '');
+
+        updateLiveTotals();
+        lockedShippingCurrentEl.textContent =
+          'Thông tin giao hàng: ' + (order.shipping_address || 'Đang chờ khách hàng xác nhận');
+
+        // Strictly lock form if order was already confirmed or cancelled
+        if (order.is_locked && !justConfirmed) {
+          form.classList.add('hidden');
+          successCard.classList.add('hidden');
+          alreadyLockedBanner.classList.remove('hidden');
+          if (order.status === 'cancelled') {
+            alreadyLockedBanner.classList.add('cancelled');
+            lockedBannerTitle.textContent = '⛔ Đơn hàng #' + order.order_id + ' đã bị hủy';
+            lockedBannerDesc.textContent = 'Đơn hàng này đã bị hủy và khóa lại nên không thể xác nhận.';
+          } else {
+            alreadyLockedBanner.classList.remove('cancelled');
+            lockedBannerTitle.textContent = '🔒 Đơn hàng #' + order.order_id + ' đã được xác nhận & khóa';
+            lockedBannerDesc.textContent =
+              'Đơn hàng đã hoàn tất xác nhận thông tin giao hàng COD và đã được khóa lại để bảo mật. Không thể chỉnh sửa hoặc đặt lại từ đường link này.';
+          }
+        } else if (!justConfirmed) {
+          alreadyLockedBanner.classList.add('hidden');
+          renderQuantityControls(order);
+          form.classList.remove('hidden');
+        }
+      }
+
+      async function lookupOrder(oidOverride, handleOverride, silent) {
+        const oid = String(oidOverride ?? lookupOrderInput.value).trim().replace(/^#+/, '');
+        const handle = String(handleOverride ?? lookupHandleInput.value).trim();
+        if (!oid && !handle) {
+          if (!silent) showAlert('error', 'Vui lòng nhập Mã đơn hàng hoặc @handle YouTube để tra cứu.');
+          return;
+        }
+        clearAlert();
+        lookupBtn.disabled = true;
+        try {
+          const qs = new URLSearchParams();
+          if (oid) qs.set('order_id', oid);
+          if (handle) qs.set('customer_handle', handle);
+          const res = await fetch('/api/orders/lookup?' + qs.toString());
+          const data = await res.json();
+          if (!res.ok) {
+            renderLockedOrder(null, false);
+            showAlert('error', data?.detail?.message || 'Không tìm thấy đơn hàng phù hợp. Vui lòng kiểm tra lại.');
+            return;
+          }
+          renderLockedOrder(data.order, false);
+        } catch (_) {
+          if (!silent) showAlert('error', 'Không thể kết nối tới máy chủ để kiểm tra đơn hàng.');
+        } finally {
+          lookupBtn.disabled = false;
+        }
+      }
+
+      lookupBtn.addEventListener('click', () => lookupOrder(null, null, false));
+      lookupOrderInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          lookupOrder(null, null, false);
+        }
+      });
+      lookupHandleInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          lookupOrder(null, null, false);
+        }
+      });
+
+      changeOrderBtn.addEventListener('click', () => {
+        if (isUrlLocked) return;
+        lockedOrder = null;
+        clearAlert();
+        lockedOrderCard.classList.add('hidden');
+        alreadyLockedBanner.classList.add('hidden');
+        form.classList.add('hidden');
+        successCard.classList.add('hidden');
+        lookupSection.classList.remove('hidden');
+      });
+
+      resetBtn.addEventListener('click', () => {
+        const savedEmail = requiresGoogleSignIn ? emailInput.value : '';
+        form.reset();
+        if (savedEmail) emailInput.value = savedEmail;
+        if (lockedOrder) {
+          renderQuantityControls(lockedOrder);
+          updateLiveTotals();
+        }
+        clearAlert();
+      });
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        clearAlert();
+
+        if (!lockedOrder || !lockedOrder.order_id) {
+          showAlert('error', 'Không xác định được đơn hàng. Vui lòng tải lại trang.');
+          return;
+        }
+        if (requiresGoogleSignIn && !googleIdToken) {
+          showAlert('error', 'Vui lòng bấm nút "Đăng nhập bằng Google" bằng đúng tài khoản đặt hàng trước khi xác nhận.');
+          return;
+        }
+
+        const itemQuantitiesPayload = {};
+        (lockedOrder.items || []).forEach((it) => {
+          itemQuantitiesPayload[it.product_id] = Number(selectedQuantities[it.product_id] ?? it.quantity ?? 1);
+        });
+        const singleQty =
+          (lockedOrder.items || []).length === 1
+            ? itemQuantitiesPayload[lockedOrder.items[0].product_id]
+            : null;
+
+        const payload = {
+          order_id: lockedOrder.order_id,
+          customer_email: emailInput.value.trim(),
+          google_id_token: googleIdToken || null,
+          customer_name: nameInput.value.trim() || null,
+          phone: phoneInput.value.trim(),
+          shipping_address: addressInput.value.trim(),
+          note: noteInput.value.trim() || null,
+          quantity: singleQty,
+          item_quantities: itemQuantitiesPayload,
+          source: 'web_form'
+        };
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Đang xác minh & khóa đơn...';
+        try {
+          const res = await fetch('/api/orders/confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            if (res.status === 409 && data?.detail?.code === 'order_already_confirmed') {
+              await lookupOrder(lockedOrder.order_id, '', true);
+            }
+            showAlert('error', data?.detail?.message || 'Không thể xác nhận đơn hàng. Vui lòng kiểm tra lại email tài khoản, SĐT và địa chỉ.');
+            return;
+          }
+          const ord = data.order;
+          renderLockedOrder(ord, true);
+          alreadyLockedBanner.classList.add('hidden');
+          form.classList.add('hidden');
+          successCard.classList.remove('hidden');
+          const itemsStr = (ord.items || []).map((i) => i.product_name + ' x' + i.quantity).join(', ');
+          successDetails.innerHTML = '';
+          [
+            'Mã đơn: #' + ord.order_id + ' (ĐÃ KHÓA)',
+            'Người nhận: ' + ord.customer_name + ' (' + ord.customer_handle + ')',
+            'Email xác minh: ' + emailInput.value.trim(),
+            'Sản phẩm & số lượng: ' + itemsStr,
+            'Tổng tiền COD: $' + Number(ord.total_amount).toFixed(2),
+            'Giao đến: ' + ord.shipping_address
+          ].forEach((line) => {
+            const p = document.createElement('div');
+            p.style.marginBottom = '4px';
+            p.textContent = line;
+            successDetails.appendChild(p);
+          });
+        } catch (_) {
+          showAlert('error', 'Lỗi kết nối máy chủ. Vui lòng thử lại.');
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Xác nhận & khóa đơn hàng COD';
+        }
+      });
+
+      initGoogleSignInIfConfigured();
+
+      const pathParts = window.location.pathname.replace(/\/+$/, '').split('/');
+      const pathOrderId =
+        pathParts.length >= 3 && pathParts[1] === 'confirm'
+          ? decodeURIComponent(pathParts[2])
+          : '';
+      const params = new URLSearchParams(window.location.search);
+      const queryOrderId = params.get('order_id') || '';
+      const queryHandle = params.get('handle') || '';
+
+      const initialOrderId = (pathOrderId || queryOrderId).trim();
+      if (initialOrderId) {
+        isUrlLocked = true;
+        lookupSection.classList.add('hidden');
+        lookupOrder(initialOrderId, queryHandle, false);
+      } else if (queryHandle) {
+        lookupHandleInput.value = queryHandle;
+        lookupOrder('', queryHandle, false);
+      }
+    })();
+  </script>
+</body>
+</html>

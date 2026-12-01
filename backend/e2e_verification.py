@@ -45,6 +45,7 @@ from backend.database.seed import seed_demo_store_data
 from backend.main import (
     AgentChatRequest,
     LiveCommentPayload,
+    OrderConfirmFormRequest,
     OrderUpdateStatusRequest,
     ThreadMessage,
     VectorRAGSearchRequest,
@@ -189,6 +190,10 @@ class InProcessAppClient:
                     kwargs[param_name] = VectorRAGSearchRequest.model_validate(json_body)
                 elif ann in (OrderUpdateStatusRequest, "OrderUpdateStatusRequest"):
                     kwargs[param_name] = OrderUpdateStatusRequest.model_validate(json_body)
+                elif ann in (OrderConfirmFormRequest, "OrderConfirmFormRequest"):
+                    kwargs[param_name] = OrderConfirmFormRequest.model_validate(json_body)
+                elif isinstance(ann, type) and issubclass(ann, BaseModel):
+                    kwargs[param_name] = ann.model_validate(json_body)
                 else:
                     kwargs[param_name] = json_body
             elif isinstance(param.default, BaseModel) or hasattr(param.default, "default"):

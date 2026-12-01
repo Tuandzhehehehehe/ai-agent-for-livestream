@@ -24,7 +24,10 @@ function createNode(tag, props = {}, ...children) {
 function sendExtensionMessage(msg) {
   return new Promise((resolve) => {
     try {
-      chrome.runtime.sendMessage(msg, (res) => resolve(res || {}));
+      chrome.runtime.sendMessage(msg, (res) => {
+        void chrome.runtime.lastError;
+        resolve(res || {});
+      });
     } catch (_) {
       resolve({});
     }

@@ -661,6 +661,40 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertIn("0912345678", u_ord["auto_order"]["shipping_address"])
 
             # 5. Dashboard Order Status Management API (Confirm / Cancel & Restore Stock)
+            # Also verify follow-up English phone+address updates a confirmed order that was still missing shipping info!
+            en_ord = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "followup-en-1",
+                    "sender": "@EnFollowUp",
+                    "text": "I want to order the Velvet Matte Lipstick.",
+                    "authorType": "viewer",
+                    "timestamp": 1791568987000,
+                },
+            ).json()
+            en_oid = en_ord["auto_order"]["order_id"]
+            # Operator clicks Confirm COD before viewer replies with shipping details
+            confirm_early = client.post(
+                f"/api/store/orders/{en_oid}/status",
+                json={"status": "confirmed"},
+            )
+            self.assertEqual(confirm_early.status_code, 200)
+            # Viewer replies with English/unlabeled phone + address -> still updates the confirmed order!
+            en_reply = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "followup-en-2",
+                    "sender": "@EnFollowUp",
+                    "text": "0912345678, 45 Cau Giay, Hanoi",
+                    "authorType": "viewer",
+                    "timestamp": 1791568988000,
+                },
+            ).json()
+            self.assertIsNotNone(en_reply["auto_order"])
+            self.assertEqual(en_reply["auto_order"]["order_id"], en_oid)
+            self.assertIn("45 Cau Giay, Hanoi", en_reply["auto_order"]["shipping_address"])
+            self.assertIn("0912345678", en_reply["auto_order"]["shipping_address"])
+
             cancel_res = client.post(
                 f"/api/store/orders/{pending_order_id}/status",
                 json={"status": "cancelled"},
@@ -767,6 +801,319 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertTrue(
                 deferred_addr["auto_order"]["shipping_address"].startswith("Pending")
             )
+
+    def test_anti_youtube_filter_phone_formats_and_two_message_confirmation(self) -> None:
+        facade = build_repository_backed_facade()
+        ctx = TenantContext.system_context("default-store")
+        run_coroutine_sync(seed_demo_store_data(facade, ctx, session_id="youtube-live"))
+        app = create_app(db_facade=facade)
+
+        with InProcessAppClient(app) as client:
+            # 1. Viewer orders in English, then replies with o-prefixed phone (bypasses YouTube raw-digit filter) + unlabeled address
+            ord1 = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "yt-anti-1",
+                    "sender": "@minhduyhoang9118",
+                    "text": "I want to order the Velvet Matte Lipstick.",
+                    "authorType": "viewer",
+                    "timestamp": 1791569000000,
+                },
+            ).json()
+            self.assertIsNotNone(ord1["auto_order"])
+            self.assertEqual(ord1["auto_order"]["status"], "pending")
+            self.assertIn(f"/confirm/{ord1['auto_order']['order_id']}", ord1["answer_draft"]["answer"])
+
+            upd1 = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "yt-anti-2",
+                    "sender": "@minhduyhoang9118",
+                    "text": "o912 345 678, 123 Nguyen Hue, District 1, HCM",
+                    "authorType": "viewer",
+                    "timestamp": 1791569001000,
+                },
+            ).json()
+            self.assertIsNotNone(upd1["auto_order"])
+            self.assertEqual(upd1["auto_order"]["order_id"], ord1["auto_order"]["order_id"])
+            self.assertEqual(upd1["auto_order"]["status"], "confirmed")
+            self.assertEqual(
+                upd1["auto_order"]["shipping_address"],
+                "123 Nguyen Hue, District 1, HCM (Phone: 0912345678)",
+            )
+
+            # 2. Viewer splits shipping address and phone across 2 separate chat messages
+            ord2 = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "yt-split-1",
+                    "sender": "@SplitViewer",
+                    "text": "mua 1 đèn bàn",
+                    "authorType": "viewer",
+                    "timestamp": 1791569002000,
+                },
+            ).json()
+            self.assertEqual(ord2["auto_order"]["status"], "pending")
+
+            upd2_addr = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "yt-split-2",
+                    "sender": "@SplitViewer",
+                    "text": "45 Cau Giay, Ha Noi",
+                    "authorType": "viewer",
+                    "timestamp": 1791569003000,
+                },
+            ).json()
+            self.assertIsNotNone(upd2_addr["auto_order"])
+            self.assertEqual(upd2_addr["auto_order"]["status"], "pending")
+            self.assertIn("45 Cau Giay, Ha Noi", upd2_addr["auto_order"]["shipping_address"])
+
+            upd2_phone = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "yt-split-3",
+                    "sender": "@SplitViewer",
+                    "text": "khong 987 654 321",
+                    "authorType": "viewer",
+                    "timestamp": 1791569004000,
+                },
+            ).json()
+            self.assertIsNotNone(upd2_phone["auto_order"])
+            self.assertEqual(upd2_phone["auto_order"]["status"], "confirmed")
+            self.assertEqual(
+                upd2_phone["auto_order"]["shipping_address"],
+                "45 Cau Giay, Ha Noi (Phone: 0987654321)",
+            )
+
+            # 3. Slash-separated and 2-digit spaced phone numbers
+            ord3 = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "yt-slash-1",
+                    "sender": "@SlashViewer",
+                    "text": "chot 1 coc su 0912/345/678 dia chi 10 Le Loi Q1",
+                    "authorType": "viewer",
+                    "timestamp": 1791569005000,
+                },
+            ).json()
+            self.assertEqual(ord3["auto_order"]["status"], "confirmed")
+            self.assertEqual(
+                ord3["auto_order"]["shipping_address"],
+                "10 Le Loi Q1 (Phone: 0912345678)",
+            )
+
+            ord4 = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "yt-spaced-1",
+                    "sender": "@SpacedViewer",
+                    "text": "chot 1 den ban 09 12 34 56 78 dia chi 22 Hai Ba Trung Q3",
+                    "authorType": "viewer",
+                    "timestamp": 1791569006000,
+                },
+            ).json()
+            self.assertEqual(ord4["auto_order"]["status"], "confirmed")
+            self.assertEqual(
+                ord4["auto_order"]["shipping_address"],
+                "22 Hai Ba Trung Q3 (Phone: 0912345678)",
+            )
+
+    def test_customer_confirmation_form_and_google_form_webhook(self) -> None:
+        facade = build_repository_backed_facade()
+        ctx = TenantContext.system_context("default-store")
+        run_coroutine_sync(seed_demo_store_data(facade, ctx, session_id="youtube-live"))
+        app = create_app(db_facade=facade)
+
+        with InProcessAppClient(app) as client:
+            # 1. Built-in /confirm and /confirm/{order_id} HTML routes render cleanly with locked read-only order card
+            form_page = client.get("/confirm")
+            self.assertEqual(form_page.status_code, 200)
+            self.assertIn("Xác Nhận Đơn Hàng Livestream", form_page.text)
+            self.assertIn("không thể chỉnh sửa", form_page.text)
+
+            # 2. Viewer creates a pending order on YouTube Live -> AI reply sends direct /confirm/{order_id} link
+            ord_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "form-ord-1",
+                    "sender": "@FormBuyer1",
+                    "text": "I want to order the Velvet Matte Lipstick.",
+                    "authorType": "viewer",
+                    "timestamp": 1791569100000,
+                },
+            ).json()
+            order_id = ord_res["auto_order"]["order_id"]
+            self.assertEqual(ord_res["auto_order"]["status"], "pending")
+            self.assertIn(f"/confirm/{order_id}", ord_res["answer_draft"]["answer"])
+
+            # 3. Lookup by order_id works, masks handle, and shows is_locked=False while pending
+            lookup_res = client.get(f"/api/orders/{order_id}/public")
+            self.assertEqual(lookup_res.status_code, 200)
+            self.assertTrue(lookup_res.json()["found"])
+            self.assertEqual(lookup_res.json()["order"]["order_id"], order_id)
+            self.assertFalse(lookup_res.json()["order"]["is_locked"])
+            self.assertIn("***", lookup_res.json()["order"]["customer_handle"])
+
+            # 3b. Another account's email is REJECTED with 403 Forbidden
+            wrong_acct_res = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": order_id,
+                    "customer_email": "stranger999@gmail.com",
+                    "phone": "0912 345 678",
+                    "shipping_address": "123 Nguyen Hue, District 1, HCM",
+                },
+            )
+            self.assertEqual(wrong_acct_res.status_code, 403)
+            self.assertEqual(
+                wrong_acct_res.json()["detail"]["code"], "unauthorized_buyer_account"
+            )
+
+            # 4. Customer confirms via built-in web form with matching email & updates quantity 1 -> 3 (triggers Freeship >= $30)
+            prods_before = {
+                p["product_id"]: p["stock_quantity"]
+                for p in client.get("/api/store/products").json()["items"]
+            }
+            lipstick_stock_after_initial_order = prods_before["SYN-PROD-008"]
+
+            confirm_res = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": f"#{order_id}",
+                    "customer_email": "formbuyer1@gmail.com",
+                    "customer_name": "Minh Duy Hoang",
+                    "phone": "0912 345 678",
+                    "shipping_address": "123 Nguyen Hue, District 1, HCM",
+                    "note": "Call before delivery",
+                    "quantity": 3,
+                },
+            )
+            self.assertEqual(confirm_res.status_code, 200)
+            conf_data = confirm_res.json()
+            self.assertTrue(conf_data["confirmed"])
+            self.assertEqual(conf_data["source"], "web_form")
+            self.assertEqual(conf_data["order"]["status"], "confirmed")
+            self.assertEqual(conf_data["order"]["payment_status"], "cod")
+            self.assertTrue(conf_data["order"]["is_locked"])
+            self.assertEqual(conf_data["order"]["customer_name"], "Minh Duy Hoang")
+            self.assertEqual(conf_data["order"]["items"][0]["quantity"], 3)
+            self.assertAlmostEqual(conf_data["order"]["subtotal"], 49.50, places=2)
+            self.assertAlmostEqual(conf_data["order"]["shipping_fee"], 0.0, places=2)
+            self.assertAlmostEqual(conf_data["order"]["total_amount"], 49.50, places=2)
+            self.assertEqual(
+                conf_data["order"]["shipping_address"],
+                "123 Nguyen Hue, District 1, HCM (Phone: 0912345678)",
+            )
+            prods_after_inc = {
+                p["product_id"]: p["stock_quantity"]
+                for p in client.get("/api/store/products").json()["items"]
+            }
+            self.assertEqual(
+                prods_after_inc["SYN-PROD-008"],
+                lipstick_stock_after_initial_order - 2,
+            )
+
+            # 4a. Once confirmed, revisiting link shows is_locked=True (with masked PII) and repeat POST returns 409 Conflict
+            revisit_lookup = client.get(f"/api/orders/{order_id}/public").json()["order"]
+            self.assertTrue(revisit_lookup["is_locked"])
+            self.assertNotIn("0912345678", revisit_lookup["shipping_address"])
+            repeat_res = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": order_id,
+                    "customer_email": "formbuyer1@gmail.com",
+                    "phone": "0999888777",
+                    "shipping_address": "999 Hack Street, HCM",
+                    "quantity": 5,
+                },
+            )
+            self.assertEqual(repeat_res.status_code, 409)
+            self.assertEqual(repeat_res.json()["detail"]["code"], "order_already_confirmed")
+
+            # 4b. Exceeding live stock on form quantity update returns 409 Conflict
+            overstock_ord = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "form-ord-overstock",
+                    "sender": "@OverstockBuyer",
+                    "text": "buy 1 mini kettle",
+                    "authorType": "viewer",
+                    "timestamp": 1791569102000,
+                },
+            ).json()
+            over_id = overstock_ord["auto_order"]["order_id"]
+            over_res = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": over_id,
+                    "customer_email": "overstockbuyer@gmail.com",
+                    "phone": "0912345678",
+                    "shipping_address": "123 Nguyen Hue Q1",
+                    "quantity": 20,  # Kettle has only 7 stock total
+                },
+            )
+            self.assertEqual(over_res.status_code, 409)
+
+            # 5. Update Public Form URL setting & verify Google Form webhook confirms by @handle + matching email
+            set_url_res = client.post(
+                "/api/settings/form-url",
+                json={"public_base_url": "https://demo-shop.trycloudflare.com"},
+            )
+            self.assertEqual(set_url_res.status_code, 200)
+            ord2_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "form-ord-2",
+                    "sender": "@GFormViewer",
+                    "text": "mua 2 đèn bàn",
+                    "authorType": "viewer",
+                    "timestamp": 1791569105000,
+                },
+            ).json()
+            order2_id = ord2_res["auto_order"]["order_id"]
+            self.assertIn(
+                f"https://demo-shop.trycloudflare.com/confirm/{order2_id}",
+                ord2_res["answer_draft"]["answer"],
+            )
+
+            gf_res = client.post(
+                "/api/webhooks/google-form/confirm-order",
+                json={
+                    "customer_handle": "GFormViewer",
+                    "customer_email": "gformviewer@gmail.com",
+                    "phone": "0988.777.666",
+                    "shipping_address": "45 Cau Giay, Ha Noi",
+                    "extra_google_form_timestamp": "2026-12-01 11:00:00",
+                },
+            )
+            self.assertEqual(gf_res.status_code, 200)
+            gf_data = gf_res.json()
+            self.assertTrue(gf_data["confirmed"])
+            self.assertEqual(gf_data["source"], "google_form")
+            self.assertEqual(gf_data["order"]["order_id"], order2_id)
+            self.assertEqual(gf_data["order"]["status"], "confirmed")
+            self.assertEqual(
+                gf_data["order"]["shipping_address"],
+                "45 Cau Giay, Ha Noi (Phone: 0988777666)",
+            )
+
+            # 6. Cancelled order cannot be confirmed via form (returns 409)
+            cancel_res = client.post(
+                f"/api/store/orders/{order2_id}/status",
+                json={"status": "cancelled"},
+            )
+            self.assertEqual(cancel_res.status_code, 200)
+            conflict_res = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": order2_id,
+                    "customer_email": "gformviewer@gmail.com",
+                    "phone": "0988777666",
+                    "shipping_address": "45 Cau Giay, Ha Noi",
+                },
+            )
+            self.assertEqual(conflict_res.status_code, 409)
 
 
 if __name__ == "__main__":
