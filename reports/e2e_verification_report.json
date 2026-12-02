@@ -1,5 +1,5 @@
 {
-  "verified_at": "2026-12-01T04:39:06.261105+00:00",
+  "verified_at": "2026-12-02T15:48:41.799361+00:00",
   "long_session_stability": {
     "submitted_unique_comments": 300,
     "duplicate_retransmissions_sent": 25,
@@ -10,11 +10,11 @@
     "duplicate_records_created": 0,
     "http_200_count": 300,
     "latency_ms": {
-      "mean": 5.34,
-      "p50": 5.05,
-      "p95": 7.74,
-      "p99": 9.46,
-      "max": 11.83
+      "mean": 7.28,
+      "p50": 7.03,
+      "p95": 10.7,
+      "p99": 13.28,
+      "max": 14.9
     }
   },
   "database_repository_verification": {
@@ -29,7 +29,7 @@
     "session_metrics": {
       "total_comments": 300,
       "high_lead_comments": 99,
-      "drafts_generated": 218,
+      "drafts_generated": 253,
       "drafts_approved": 1
     },
     "thread_seller_action_recorded": "edited",
@@ -45,7 +45,7 @@
       429
     ],
     "blocked_comments_count": 12,
-    "needs_human_review_count": 136,
+    "needs_human_review_count": 12,
     "hot_lead_count": 99,
     "intent_counts": {
       "complaint": 17,

@@ -23,12 +23,23 @@
     .badge.hot { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
     .badge.warm { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
     .badge.review { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
-    input { flex: 1; padding: 8px 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
+    input, select { padding: 8px 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 13px; }
+    input { flex: 1; }
     button { padding: 8px 16px; border-radius: 8px; border: 0; background: #7c3aed; color: #fff; font-weight: 600; cursor: pointer; }
     button.secondary { background: #2563eb; }
+    button.tab-btn { background: #1e293b; border: 1px solid #334155; color: #cbd5e1; padding: 9px 18px; }
+    button.tab-btn.active { background: #7c3aed; border-color: #8b5cf6; color: #fff; }
     button.action-confirm { padding: 4px 10px; font-size: 11px; border-radius: 6px; background: #059669; color: #fff; }
     button.action-cancel { padding: 4px 10px; font-size: 11px; border-radius: 6px; background: #dc2626; color: #fff; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .tpos-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+    .tpos-table th, .tpos-table td { border-bottom: 1px solid #334155; padding: 8px 10px; text-align: left; }
+    .tpos-table th { color: #a5b4fc; font-weight: 600; background: #0f172a; position: sticky; top: 0; }
+    .tpos-table td.num, .tpos-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .export-link { display: inline-flex; align-items: center; gap: 5px; padding: 7px 12px; border-radius: 7px; font-size: 12px; font-weight: 600; text-decoration: none; color: #fff; background: #0f766e; }
+    .export-link.pdf { background: #4f46e5; }
+    .export-link:hover { opacity: 0.9; }
   </style>
 </head>
 <body>
@@ -62,12 +73,16 @@
           if (typeof vnode.type === 'function') {
             return createDomNode(vnode.type(vnode.props || {}));
           }
-          const el = document.createElement(vnode.type);
+          const SVG_TAGS = new Set(['svg', 'rect', 'circle', 'path', 'line', 'polyline', 'text', 'g']);
+          const el = SVG_TAGS.has(vnode.type)
+            ? document.createElementNS('http://www.w3.org/2000/svg', vnode.type)
+            : document.createElement(vnode.type);
           const props = vnode.props || {};
           Object.keys(props).forEach((k) => {
             if (k === 'children' || k === 'key' || props[k] == null || props[k] === false) return;
             if (k === 'className') {
-              el.className = props[k];
+              if (SVG_TAGS.has(vnode.type)) el.setAttribute('class', props[k]);
+              else el.className = props[k];
             } else if (k === 'style' && typeof props[k] === 'object') {
               Object.keys(props[k]).forEach((sk) => {
                 const val = props[k][sk];
@@ -76,7 +91,7 @@
             } else if (k.startsWith('on') && typeof props[k] === 'function') {
               const evt = k.slice(2).toLowerCase();
               el.addEventListener(evt === 'change' && el.tagName === 'INPUT' ? 'input' : evt, props[k]);
-            } else if (k === 'value' && el.tagName === 'INPUT') {
+            } else if (k === 'value' && (el.tagName === 'INPUT' || el.tagName === 'SELECT')) {
               el.value = props[k];
             } else if (k === 'disabled') {
               el.disabled = Boolean(props[k]);
@@ -282,7 +297,535 @@
         );
       }
 
+      function RevenueOrdersComboChart(props) {
+        const series = props.series || [];
+        if (!series.length) {
+          return h('div', { style: { color: '#94a3b8', fontSize: 12, padding: 16 } }, 'Chưa có dữ liệu doanh thu theo khung thời gian.');
+        }
+        const W = 540, H = 200, padL = 44, padR = 36, padT = 18, padB = 34;
+        const innerW = W - padL - padR;
+        const innerH = H - padT - padB;
+        const maxRev = Math.max(10, ...series.map((s) => Number(s.revenue || 0)));
+        const maxOrd = Math.max(1, ...series.map((s) => Number(s.orders || 0)));
+        const step = innerW / series.length;
+        const barW = Math.min(34, Math.max(12, step * 0.55));
+        const linePts = series
+          .map((s, idx) => {
+            const x = padL + idx * step + step / 2;
+            const y = padT + innerH - (Number(s.orders || 0) / maxOrd) * innerH;
+            return x.toFixed(1) + ',' + y.toFixed(1);
+          })
+          .join(' ');
+
+        return h(
+          'svg',
+          { viewBox: '0 0 ' + W + ' ' + H, style: { width: '100%', height: 210, display: 'block' } },
+          h('line', { x1: padL, y1: padT + innerH, x2: W - padR, y2: padT + innerH, stroke: '#475569', strokeWidth: 1 }),
+          h('text', { x: 4, y: padT + 6, fill: '#94a3b8', fontSize: 10 }, '$' + maxRev.toFixed(0)),
+          h('text', { x: W - padR + 4, y: padT + 6, fill: '#34d399', fontSize: 10 }, maxOrd + ' đơn'),
+          series.map((s, idx) => {
+            const xCenter = padL + idx * step + step / 2;
+            const barH = (Number(s.revenue || 0) / maxRev) * innerH;
+            const yBar = padT + innerH - barH;
+            const yLine = padT + innerH - (Number(s.orders || 0) / maxOrd) * innerH;
+            return h(
+              'g',
+              { key: s.label },
+              h('rect', {
+                x: xCenter - barW / 2,
+                y: yBar,
+                width: barW,
+                height: Math.max(2, barH),
+                rx: 4,
+                fill: '#7c3aed',
+                opacity: 0.85
+              }),
+              h('circle', { cx: xCenter, cy: yLine, r: 4, fill: '#34d399', stroke: '#0f172a', strokeWidth: 1.5 }),
+              h(
+                'text',
+                { x: xCenter, y: H - 10, fill: '#cbd5e1', fontSize: 10, textAnchor: 'middle' },
+                String(s.label).slice(-5)
+              )
+            );
+          }),
+          series.length > 1
+            ? h('polyline', { fill: 'none', stroke: '#34d399', strokeWidth: 2, points: linePts })
+            : null
+        );
+      }
+
+      function OrderStatusDonut(props) {
+        const rows = (props.rows || []).filter((r) => r.count > 0);
+        const total = rows.reduce((acc, r) => acc + r.count, 0);
+        const colors = {
+          pending: '#f59e0b',
+          confirmed: '#10b981',
+          packing: '#3b82f6',
+          shipped: '#06b6d4',
+          delivered: '#22c55e',
+          cancelled: '#ef4444',
+          refund_requested: '#ec4899',
+          refunded: '#94a3b8'
+        };
+        if (!total) {
+          return h('div', { style: { color: '#94a3b8', fontSize: 12, padding: 12 } }, 'Chưa có đơn hàng trong bộ lọc.');
+        }
+        const R = 54, C = 2 * Math.PI * R;
+        let offset = 0;
+        return h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' } },
+          h(
+            'svg',
+            { viewBox: '0 0 150 150', style: { width: 150, height: 150, flexShrink: 0 } },
+            rows.map((r) => {
+              const frac = r.count / total;
+              const dash = (frac * C).toFixed(2) + ' ' + C.toFixed(2);
+              const segOffset = (-offset).toFixed(2);
+              offset += frac * C;
+              return h('circle', {
+                key: r.status,
+                cx: 75,
+                cy: 75,
+                r: R,
+                fill: 'transparent',
+                stroke: colors[r.status] || '#64748b',
+                strokeWidth: 22,
+                strokeDasharray: dash,
+                strokeDashoffset: segOffset,
+                transform: 'rotate(-90 75 75)'
+              });
+            }),
+            h('text', { x: 75, y: 72, textAnchor: 'middle', fill: '#f8fafc', fontSize: 20, fontWeight: 700 }, String(total)),
+            h('text', { x: 75, y: 89, textAnchor: 'middle', fill: '#94a3b8', fontSize: 10 }, 'đơn hàng')
+          ),
+          h(
+            'div',
+            { style: { flex: 1, minWidth: 180 } },
+            rows.map((r) =>
+              h(
+                'div',
+                {
+                  key: r.status,
+                  style: {
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 12,
+                    padding: '4px 0',
+                    borderBottom: '1px solid #334155'
+                  }
+                },
+                h(
+                  'span',
+                  { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                  h('span', {
+                    style: {
+                      width: 10,
+                      height: 10,
+                      borderRadius: 3,
+                      background: colors[r.status] || '#64748b',
+                      display: 'inline-block'
+                    }
+                  }),
+                  r.label
+                ),
+                h('strong', null, r.count + ' đơn ($' + Number(r.amount).toFixed(2) + ')')
+              )
+            )
+          )
+        );
+      }
+
+      function TposReportsPanel(props) {
+        const report = props.report;
+        const filters = props.filters;
+        const onFilterChange = props.onFilterChange;
+        const onExpirePending = props.onExpirePending;
+        const expiring = props.expiring;
+        const expireMsg = props.expireMsg;
+
+        const qs = new URLSearchParams();
+        if (filters.date_range) qs.set('date_range', filters.date_range);
+        if (filters.session_id && filters.session_id !== 'all') qs.set('session_id', filters.session_id);
+        if (filters.date_range === 'custom') {
+          if (filters.start_date) qs.set('start_date', filters.start_date);
+          if (filters.end_date) qs.set('end_date', filters.end_date);
+        }
+        const qStr = qs.toString() ? '?' + qs.toString() : '';
+
+        if (!report) {
+          return h('div', { className: 'card' }, 'Đang tải dữ liệu Báo cáo chuẩn TPos...');
+        }
+
+        const kpis = report.sales_and_profit?.kpis || {};
+        const cod = report.orders_and_cod?.cod_reconciliation || {};
+        const funnel = report.orders_and_cod?.conversion_funnel || {};
+        const prodInv = report.products_and_inventory || {};
+        const topProds = prodInv.top_products || [];
+        const ledger = prodInv.inventory_ledger || [];
+        const engCrm = report.engagement_and_crm || {};
+        const eng = engCrm.engagement || {};
+        const insights = engCrm.session_insights || {};
+        const incidents = engCrm.incidents || [];
+        const crm = engCrm.crm || {};
+        const maxTopRev = Math.max(1, ...topProds.map((p) => Number(p.revenue || 0)));
+
+        return h(
+          'div',
+          null,
+          // Global Filter & Export Toolbar (Module 5)
+          h(
+            'div',
+            { className: 'card', style: { marginBottom: 18 } },
+            h(
+              'div',
+              { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' } },
+              h(
+                'div',
+                { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+                h('strong', { style: { color: '#ddd6fe', fontSize: 13 } }, 'Bộ lọc TPos:'),
+                h(
+                  'select',
+                  {
+                    value: filters.date_range,
+                    onChange: (ev) => onFilterChange({ date_range: ev.target.value })
+                  },
+                  h('option', { value: 'all' }, 'Tất cả thời gian'),
+                  h('option', { value: 'today' }, 'Hôm nay'),
+                  h('option', { value: '7d' }, '7 ngày qua'),
+                  h('option', { value: 'month' }, 'Tháng này'),
+                  h('option', { value: 'custom' }, 'Tùy chọn ngày...')
+                ),
+                filters.date_range === 'custom'
+                  ? h('input', {
+                      type: 'date',
+                      value: filters.start_date || '',
+                      style: { flex: '0 0 auto' },
+                      onChange: (ev) => onFilterChange({ start_date: ev.target.value })
+                    })
+                  : null,
+                filters.date_range === 'custom'
+                  ? h('input', {
+                      type: 'date',
+                      value: filters.end_date || '',
+                      style: { flex: '0 0 auto' },
+                      onChange: (ev) => onFilterChange({ end_date: ev.target.value })
+                    })
+                  : null,
+                h(
+                  'select',
+                  {
+                    value: filters.session_id,
+                    onChange: (ev) => onFilterChange({ session_id: ev.target.value })
+                  },
+                  h('option', { value: 'all' }, 'Tất cả phiên livestream'),
+                  (report.available_sessions || []).map((s) =>
+                    h('option', { key: s.session_id, value: s.session_id }, s.title + ' (' + s.session_id + ')')
+                  )
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'action-cancel',
+                    style: { padding: '7px 12px', fontSize: 12 },
+                    disabled: expiring,
+                    onClick: onExpirePending
+                  },
+                  expiring ? 'Đang quét...' : 'Hủy đơn treo quá hạn'
+                )
+              ),
+              h(
+                'div',
+                { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                h('a', { className: 'export-link', href: '/api/reports/tpos/export/cod-orders.csv' + qStr }, '⬇ Đơn COD (.csv)'),
+                h('a', { className: 'export-link', href: '/api/reports/tpos/export/product-revenue.csv' + qStr }, '⬇ Doanh thu SP (.csv)'),
+                h('a', { className: 'export-link', href: '/api/reports/tpos/export/inventory-ledger.csv' + qStr }, '⬇ Xuất-Nhập-Tồn (.csv)'),
+                h('a', { className: 'export-link pdf', href: '/reports/print' + qStr, target: '_blank', rel: 'noopener noreferrer' }, '🖨 In / PDF A4 ↗')
+              )
+            ),
+            expireMsg
+              ? h('div', { style: { marginTop: 8, fontSize: 12, color: '#6ee7b7' } }, expireMsg)
+              : null
+          ),
+
+          // Module 1: 6 Sales & Profit KPIs
+          h(
+            'div',
+            { className: 'grid-3' },
+            h('div', { className: 'card' }, h('div', { style: { fontSize: 12, color: '#94a3b8' } }, '1. Tổng doanh thu gộp (GMV)'), h('div', { style: { fontSize: 26, fontWeight: 700, color: '#c4b5fd' } }, '$' + Number(kpis.gmv || 0).toFixed(2))),
+            h('div', { className: 'card' }, h('div', { style: { fontSize: 12, color: '#94a3b8' } }, '2. Doanh thu thuần (Net Revenue)'), h('div', { style: { fontSize: 26, fontWeight: 700, color: '#34d399' } }, '$' + Number(kpis.net_revenue || 0).toFixed(2))),
+            h('div', { className: 'card' }, h('div', { style: { fontSize: 12, color: '#94a3b8' } }, '3. Tổng đơn & Tỷ lệ chốt COD'), h('div', { style: { fontSize: 26, fontWeight: 700, color: '#60a5fa' } }, (kpis.total_orders || 0) + ' đơn (' + (kpis.confirmed_rate_pct || 0) + '%)')),
+            h('div', { className: 'card' }, h('div', { style: { fontSize: 12, color: '#94a3b8' } }, '4. Giá trị đơn TB (AOV)'), h('div', { style: { fontSize: 26, fontWeight: 700, color: '#f8fafc' } }, '$' + Number(kpis.aov || 0).toFixed(2))),
+            h('div', { className: 'card' }, h('div', { style: { fontSize: 12, color: '#94a3b8' } }, '5. Phí ship & Giảm giá'), h('div', { style: { fontSize: 22, fontWeight: 700, color: '#fcd34d' } }, '$' + Number(kpis.total_shipping_fee || 0).toFixed(2) + ' / -$' + Number(kpis.total_discount || 0).toFixed(2))),
+            h('div', { className: 'card' }, h('div', { style: { fontSize: 12, color: '#94a3b8' } }, '6. Lợi nhuận gộp ước tính (COGS: $' + Number(kpis.cogs || 0).toFixed(2) + ')'), h('div', { style: { fontSize: 26, fontWeight: 700, color: '#10b981' } }, '$' + Number(kpis.gross_profit || 0).toFixed(2) + ' (' + (kpis.gross_margin_pct || 0) + '%)'))
+          ),
+
+          // Module 1 Chart + Module 2 Donut
+          h(
+            'div',
+            { className: 'grid-2' },
+            h(
+              'div',
+              { className: 'card' },
+              h('h3', { style: { marginTop: 0, color: '#ddd6fe' } }, 'Phân hệ 1: Doanh thu (Cột) & Số đơn (Đường) theo ' + (report.sales_and_profit?.granularity === 'hourly' ? 'giờ' : 'ngày')),
+              h(RevenueOrdersComboChart, { series: report.sales_and_profit?.series || [] })
+            ),
+            h(
+              'div',
+              { className: 'card' },
+              h('h3', { style: { marginTop: 0, color: '#ddd6fe' } }, 'Phân hệ 2: Phân bổ trạng thái đơn hàng'),
+              h(OrderStatusDonut, { rows: report.orders_and_cod?.status_breakdown || [] })
+            )
+          ),
+
+          // Module 2 COD Reconciliation + Conversion Funnel
+          h(
+            'div',
+            { className: 'grid-2' },
+            h(
+              'div',
+              { className: 'card' },
+              h('h3', { style: { marginTop: 0, color: '#ddd6fe' } }, 'Đối soát dòng tiền COD'),
+              h(
+                'table',
+                { className: 'tpos-table' },
+                h('tbody', null,
+                  h('tr', null, h('td', null, 'Tiền dự kiến thu hộ (COD)'), h('td', { className: 'num', style: { color: '#34d399', fontWeight: 700 } }, '$' + Number(cod.cod_expected || 0).toFixed(2))),
+                  h('tr', null, h('td', null, 'Tiền đã thực thu (Paid)'), h('td', { className: 'num', style: { color: '#60a5fa', fontWeight: 700 } }, '$' + Number(cod.paid_collected || 0).toFixed(2))),
+                  h('tr', null, h('td', null, 'Chưa thanh toán / Treo (Unpaid)'), h('td', { className: 'num', style: { color: '#fcd34d', fontWeight: 700 } }, '$' + Number(cod.unpaid_pending || 0).toFixed(2))),
+                  h('tr', null, h('td', null, 'Đơn đã hủy / Quá hạn'), h('td', { className: 'num', style: { color: '#fca5a5' } }, '$' + Number(cod.cancelled_amount || 0).toFixed(2))),
+                  h('tr', null, h('td', null, 'Tiền hoàn trả / Yêu cầu hoàn'), h('td', { className: 'num', style: { color: '#f472b6' } }, '$' + Number(cod.refunded_amount || 0).toFixed(2)))
+                )
+              )
+            ),
+            h(
+              'div',
+              { className: 'card' },
+              h('h3', { style: { marginTop: 0, color: '#ddd6fe' } }, 'Phễu chuyển đổi Livestream (Conversion Funnel)'),
+              [
+                { label: '1. Tổng bình luận phiên live', val: funnel.total_comments || 0, pct: 100, color: '#6366f1' },
+                { label: '2. Hot Buyer Leads (Hỏi giá/kho/mua)', val: funnel.hot_leads || 0, pct: funnel.lead_rate_pct || 0, color: '#8b5cf6' },
+                { label: '3. Đơn hàng tạo ra (Auto-Order)', val: funnel.orders_created || 0, pct: funnel.total_comments ? Math.min(100, Math.round((funnel.orders_created / funnel.total_comments) * 100)) : 0, color: '#0ea5e9' },
+                { label: '4. Đơn xác nhận COD thành công', val: funnel.cod_confirmed || 0, pct: funnel.confirm_rate_pct || 0, color: '#10b981' }
+              ].map((st) =>
+                h(
+                  'div',
+                  { key: st.label, style: { marginBottom: 10 } },
+                  h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 } }, h('span', null, st.label), h('strong', null, st.val + ' (' + st.pct + '%)')),
+                  h('div', { style: { height: 10, borderRadius: 6, background: '#0f172a', overflow: 'hidden' } }, h('div', { style: { height: '100%', width: Math.max(4, Math.min(100, st.pct)) + '%', background: st.color } }))
+                )
+              )
+            )
+          ),
+
+          // Module 3: Top Selling Products + Xuất-Nhập-Tồn
+          h(
+            'div',
+            { className: 'card', style: { marginBottom: 18 } },
+            h('h3', { style: { marginTop: 0, color: '#ddd6fe' } }, 'Phân hệ 3: Top sản phẩm bán chạy'),
+            topProds.length === 0
+              ? h('div', { style: { fontSize: 12, color: '#94a3b8' } }, 'Chưa có sản phẩm nào bán trong kỳ.')
+              : topProds.map((p) =>
+                  h(
+                    'div',
+                    { key: p.product_id, style: { marginBottom: 8 } },
+                    h(
+                      'div',
+                      { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 } },
+                      h('span', null, h('strong', null, p.product_name), ' (' + p.sku_code + ') • SL: ' + p.sold_qty),
+                      h('strong', { style: { color: '#34d399' } }, '$' + Number(p.revenue).toFixed(2) + ' (' + p.revenue_share_pct + '% • Lãi: $' + Number(p.gross_profit).toFixed(2) + ')')
+                    ),
+                    h('div', { style: { height: 9, borderRadius: 6, background: '#0f172a', overflow: 'hidden' } }, h('div', { style: { height: '100%', width: Math.max(4, Math.round((Number(p.revenue || 0) / maxTopRev) * 100)) + '%', background: '#7c3aed' } }))
+                  )
+                )
+          ),
+
+          h(
+            'div',
+            { className: 'card', style: { marginBottom: 18 } },
+            h(
+              'div',
+              { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 } },
+              h('h3', { style: { margin: 0, color: '#ddd6fe' } }, 'Sổ Xuất – Nhập – Tồn kho (Tổng giá trị tồn: $' + Number(prodInv.summary?.total_inventory_value || 0).toFixed(2) + ')'),
+              h(
+                'div',
+                { style: { display: 'flex', gap: 6 } },
+                h('span', { className: 'badge review' }, 'Hết hàng: ' + (prodInv.summary?.out_of_stock_count || 0)),
+                h('span', { className: 'badge warm' }, 'Sắp hết: ' + (prodInv.summary?.low_stock_count || 0)),
+                h('span', { className: 'badge' }, 'Bán chậm: ' + (prodInv.summary?.slow_moving_count || 0))
+              )
+            ),
+            h(
+              'div',
+              { style: { maxHeight: 320, overflowY: 'auto', marginTop: 8 } },
+              h(
+                'table',
+                { className: 'tpos-table' },
+                h('thead', null, h('tr', null, h('th', null, 'SKU'), h('th', null, 'Tên sản phẩm'), h('th', { className: 'num' }, 'Tồn đầu'), h('th', { className: 'num' }, 'Xuất bán'), h('th', { className: 'num' }, 'Hoàn kho'), h('th', { className: 'num' }, 'Tồn cuối'), h('th', { className: 'num' }, 'Giá trị tồn'), h('th', null, 'Cảnh báo'))),
+                h(
+                  'tbody',
+                  null,
+                  ledger.map((r) =>
+                    h(
+                      'tr',
+                      { key: r.product_id },
+                      h('td', null, r.sku_code),
+                      h('td', null, r.product_name),
+                      h('td', { className: 'num' }, r.opening_stock),
+                      h('td', { className: 'num' }, r.sold_qty),
+                      h('td', { className: 'num' }, r.returned_qty),
+                      h('td', { className: 'num', style: { fontWeight: 700 } }, r.closing_stock),
+                      h('td', { className: 'num' }, '$' + Number(r.inventory_value).toFixed(2)),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'span',
+                          {
+                            className:
+                              'badge ' +
+                              (r.alert_code === 'out_of_stock'
+                                ? 'review'
+                                : r.alert_code === 'low_stock'
+                                  ? 'warm'
+                                  : r.alert_code === 'healthy'
+                                    ? 'hot'
+                                    : '')
+                          },
+                          r.alert_label
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          ),
+
+          // Module 4: Engagement, AI 3-Lane, Session Summarizer, Incidents & CRM Bom-hàng
+          h(
+            'div',
+            { className: 'grid-2' },
+            h(
+              'div',
+              { className: 'card' },
+              h('h3', { style: { marginTop: 0, color: '#ddd6fe' } }, 'Phân hệ 4: Hiệu suất AI 3 luồng & Tương tác YouTube Live'),
+              h(
+                'div',
+                { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 } },
+                h('span', { className: 'badge hot' }, 'Auto-Answer: ' + (eng.lane_counts?.auto_answer || 0)),
+                h('span', { className: 'badge warm' }, 'Policy Deflection: ' + (eng.lane_counts?.policy_deflection || 0)),
+                h('span', { className: 'badge review' }, 'Silent Drop: ' + (eng.lane_counts?.silent_drop || 0)),
+                h('span', { className: 'badge' }, 'Unique Viewers: ' + (eng.unique_viewers || 0)),
+                h('span', { className: 'badge' }, 'Paid Messages: ' + (eng.paid_messages_count || 0)),
+                h('span', { className: 'badge hot' }, 'AI Auto-Reply: ' + (eng.auto_reply_success_rate_pct || 0) + '%')
+              ),
+              h('div', { style: { fontSize: 12, color: '#cbd5e1', marginBottom: 10, padding: 8, borderRadius: 6, background: '#0f172a' } }, insights.overview || 'Chưa có bình luận trong bộ lọc.'),
+              h('strong', { style: { fontSize: 12, color: '#a5b4fc' } }, 'Câu hỏi lặp lại nhiều nhất (session_summarizer):'),
+              (insights.frequent_questions || []).length === 0
+                ? h('div', { style: { fontSize: 12, color: '#94a3b8', marginTop: 4 } }, 'Chưa có câu hỏi lặp lại.')
+                : (insights.frequent_questions || []).map((fq, idx) =>
+                    h('div', { key: idx, style: { fontSize: 12, marginTop: 4, display: 'flex', justifyContent: 'space-between' } }, h('span', null, '• ' + fq.question), h('span', { className: 'badge' }, fq.count + ' lần'))
+                  )
+            ),
+            h(
+              'div',
+              { className: 'card' },
+              h('h3', { style: { marginTop: 0, color: '#ddd6fe' } }, 'Sự cố / Khiếu nại cần hậu kiểm (' + incidents.length + ')'),
+              incidents.length === 0
+                ? h('div', { style: { fontSize: 12, color: '#94a3b8' } }, 'Không có sự cố / khiếu nại / yêu cầu hoàn tiền nào trong phiên.')
+                : h(
+                    'div',
+                    { style: { maxHeight: 240, overflowY: 'auto' } },
+                    incidents.map((inc) =>
+                      h(
+                        'div',
+                        { key: inc.comment_id, style: { padding: 8, background: '#0f172a', borderRadius: 6, marginTop: 6, fontSize: 12 } },
+                        h('div', { style: { display: 'flex', justifyContent: 'space-between' } }, h('strong', { style: { color: '#fcd34d' } }, inc.sender), h('span', { className: 'badge warm' }, inc.intent)),
+                        h('div', { style: { marginTop: 4 } }, inc.text),
+                        inc.auto_reply ? h('div', { style: { marginTop: 4, color: '#93c5fd', fontSize: 11 } }, 'AI đã điều hướng: ' + inc.auto_reply) : null
+                      )
+                    )
+                  )
+            )
+          ),
+
+          h(
+            'div',
+            { className: 'card' },
+            h(
+              'div',
+              { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 } },
+              h('h3', { style: { margin: 0, color: '#ddd6fe' } }, 'Quản trị Khách hàng (CRM) & Cảnh báo Bom hàng'),
+              h(
+                'div',
+                { style: { display: 'flex', gap: 6 } },
+                h('span', { className: 'badge' }, 'Tổng khách mua: ' + (crm.total_buyers || 0)),
+                h('span', { className: 'badge hot' }, 'Khách quay lại: ' + (crm.returning_buyers || 0)),
+                h('span', { className: 'badge hot' }, '🟢 Uy tín: ' + (crm.trusted_count || 0)),
+                h('span', { className: 'badge review' }, '🔴 Nguy cơ bom: ' + (crm.high_risk_count || 0))
+              )
+            ),
+            h(
+              'div',
+              { style: { maxHeight: 280, overflowY: 'auto', marginTop: 8 } },
+              h(
+                'table',
+                { className: 'tpos-table' },
+                h('thead', null, h('tr', null, h('th', null, 'YouTube Handle'), h('th', null, 'Tên khách'), h('th', { className: 'num' }, 'Tổng đơn'), h('th', { className: 'num' }, 'Đã chốt'), h('th', { className: 'num' }, 'Hủy/Quá hạn'), h('th', { className: 'num' }, 'Tỷ lệ hủy'), h('th', { className: 'num' }, 'Tổng chi tiêu'), h('th', null, 'Cảnh báo Bom hàng'))),
+                h(
+                  'tbody',
+                  null,
+                  (crm.risk_profiles || []).map((r) =>
+                    h(
+                      'tr',
+                      { key: r.customer_handle },
+                      h('td', null, r.customer_handle, r.has_saved_shipping ? h('span', { className: 'badge hot', style: { marginLeft: 6 } }, 'Auto-COD') : null),
+                      h('td', null, r.customer_name),
+                      h('td', { className: 'num' }, r.total_orders),
+                      h('td', { className: 'num' }, r.confirmed_orders),
+                      h('td', { className: 'num' }, r.cancelled_or_expired_orders),
+                      h('td', { className: 'num' }, r.cancel_rate_pct + '%'),
+                      h('td', { className: 'num', style: { color: '#34d399', fontWeight: 600 } }, '$' + Number(r.total_spent).toFixed(2)),
+                      h(
+                        'td',
+                        null,
+                        h(
+                          'span',
+                          {
+                            className:
+                              'badge ' +
+                              (r.risk_level === 'red_high_risk'
+                                ? 'review'
+                                : r.risk_level === 'green_trusted'
+                                  ? 'hot'
+                                  : 'warm')
+                          },
+                          r.risk_label
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        );
+      }
+
       function DashboardApp() {
+        const [activeTab, setActiveTab] = useState('operations');
+        const [tposReport, setTposReport] = useState(null);
+        const [tposFilters, setTposFilters] = useState({
+          date_range: 'all',
+          session_id: 'all',
+          start_date: '',
+          end_date: ''
+        });
+        const [expiring, setExpiring] = useState(false);
+        const [expireMsg, setExpireMsg] = useState('');
         const [health, setHealth] = useState(null);
         const [arch, setArch] = useState(null);
         const [summary, setSummary] = useState(null);
@@ -353,8 +896,45 @@
           } catch (_) {}
         };
 
+        const fetchTposReport = async (f) => {
+          try {
+            const qs = new URLSearchParams();
+            if (f.date_range) qs.set('date_range', f.date_range);
+            if (f.session_id && f.session_id !== 'all') qs.set('session_id', f.session_id);
+            if (f.date_range === 'custom') {
+              if (f.start_date) qs.set('start_date', f.start_date);
+              if (f.end_date) qs.set('end_date', f.end_date);
+            }
+            const res = await fetch('/api/reports/tpos/overview?' + qs.toString());
+            if (res.ok) setTposReport(await res.json());
+          } catch (_) {}
+        };
+
+        const handleFilterChange = (patch) => {
+          const next = Object.assign({}, tposFilters, patch);
+          setTposFilters(next);
+          fetchTposReport(next);
+        };
+
+        const handleExpirePending = async () => {
+          setExpiring(true);
+          setExpireMsg('');
+          try {
+            const res = await fetch('/api/orders/expire-pending', { method: 'POST' });
+            if (res.ok) {
+              const d = await res.json();
+              setExpireMsg('Đã quét đơn pending quá hạn (' + d.expiry_minutes + ' phút): hủy & hoàn kho ' + d.expired_count + ' đơn.');
+              await refresh();
+              await fetchTposReport(tposFilters);
+            }
+          } finally {
+            setExpiring(false);
+          }
+        };
+
         useEffect(() => {
           refresh();
+          fetchTposReport(tposFilters);
           fetch('/api/settings/form-url')
             .then((r) => r.json())
             .then((d) => {
@@ -410,9 +990,46 @@
           'div',
           { className: 'container' },
           h(HeaderBar, { health }),
-          h(KpiStatsRow, { summary, ordersCount: orders.length }),
           h(
             'div',
+            { style: { display: 'flex', gap: 10, marginBottom: 18, flexWrap: 'wrap' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'tab-btn' + (activeTab === 'operations' ? ' active' : ''),
+                onClick: () => setActiveTab('operations')
+              },
+              '⚡ Vận hành Live (Guardrailed Autonomous Agent)'
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'tab-btn' + (activeTab === 'reports' ? ' active' : ''),
+                onClick: () => {
+                  setActiveTab('reports');
+                  fetchTposReport(tposFilters);
+                }
+              },
+              '📊 Báo cáo chuẩn TPos (5 Phân hệ)'
+            )
+          ),
+          activeTab === 'reports'
+            ? h(TposReportsPanel, {
+                report: tposReport,
+                filters: tposFilters,
+                onFilterChange: handleFilterChange,
+                onExpirePending: handleExpirePending,
+                expiring,
+                expireMsg
+              })
+            : h(
+                'div',
+                null,
+                h(KpiStatsRow, { summary, ordersCount: orders.length }),
+                h(
+                  'div',
             { className: 'grid-2' },
             h(
               'div',
@@ -757,7 +1374,21 @@
                           'Order #' + c.auto_order.order_id + ' ($' + Number(c.auto_order.total_amount).toFixed(2) + ')'
                         )
                       : null,
-                    c.needs_human_review ? h('span', { className: 'badge review' }, 'Needs Review') : null
+                    c.action_lane
+                      ? h(
+                          'span',
+                          {
+                            className:
+                              'badge ' +
+                              (c.action_lane === 'auto_answer'
+                                ? 'hot'
+                                : c.action_lane === 'policy_deflection'
+                                  ? 'warm'
+                                  : 'review')
+                          },
+                          c.action_lane
+                        )
+                      : null
                   )
                 ),
                 h('div', { style: { marginTop: 6 } }, c.text),
@@ -775,14 +1406,15 @@
                 (!c.thread_messages || !c.thread_messages.length) && c.answer_draft?.answer
                   ? h(
                       'div',
-                      { style: { marginTop: 8, padding: 8, borderRadius: 6, background: '#334155', color: '#fcd34d', fontSize: 13 } },
-                      h('strong', null, 'Pending Operator Review: '),
+                      { style: { marginTop: 8, padding: 8, borderRadius: 6, background: '#1e1b4b', color: '#ddd6fe', fontSize: 13 } },
+                      h('strong', { style: { color: '#6ee7b7' } }, 'AI Auto-Reply: '),
                       c.answer_draft.answer
                     )
                   : null
               )
             )
           )
+              )
         );
       }
 

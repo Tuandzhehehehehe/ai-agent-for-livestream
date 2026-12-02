@@ -13,20 +13,34 @@ Hệ thống AI Agent, Vector RAG, Auto-Order, Database Multi-Tenant và Chrome 
   - Tích hợp mô hình phân loại ý định song ngữ Anh/Việt (`backend.local_model`), hỗ trợ Ollama Local LLM tùy chọn (`backend.ollama_provider`), giao diện **React 18 Operator Console Dashboard** (`/dashboard` có tích hợp bộ engine dự phòng offline không phụ thuộc CDN `unpkg.com`), và bộ kiểm thử End-to-End phiên livestream dài (`backend.e2e_verification`).
 - **Frontend Dashboard (`frontend/`)**: Ứng dụng Next.js / React 18 cho người vận hành theo dõi bình luận thời gian thực, duyệt/xác nhận (`Confirm COD`) hoặc hủy đơn hàng (`Cancel Order` — tự động hoàn kho), kiểm thử Multi-Agent + Tool Calling, tra cứu Vector RAG và giám sát 13 MongoDB collections + 7 Redis key patterns.
 - **YouTube Live Chrome Extension (`extension/`)**:
-  - Thu thập bình luận thời gian thực từ YouTube Live với **hai công tắc độc lập** (`Enable Collector` và `Auto-Reply in Chat` — mặc định **TẮT** auto-reply), có thể bật/tắt trực tiếp trên **thanh điều khiển video YouTube**, trên **thanh công cụ đầu khung chat (`#livestream-ai-chat-toolbar`)** trong Popout Chat / YouTube Studio, hoặc trong **Extension Popup (`popup.html`)**.
-  - Hiển thị thanh chip lọc bình luận đáng chú ý kèm trạng thái gửi chat (`✓ Sent`, `⚠ Failed`, `⛔ Restricted`, `⏳ Queued`) và hộp thoại chi tiết nội bộ (`Draft Ready` / `Needs Review` / `Order #ORD-LIVE-...`), nơi nút `Save Note` chỉ lưu ghi chú nội bộ vào `/thread`.
+  - Thu thập bình luận thời gian thực (bao gồm cả Super Chat / `Paid Messages` và tin bị YouTube Studio giữ chờ duyệt `AutoMod`) với **hai công tắc độc lập** (`Collector` và `Auto-Reply`, lưu bền vững trong `chrome.storage.local`), hỗ trợ bật/tắt trên **thanh điều khiển video YouTube**, **thanh công cụ đầu khung chat (`#livestream-ai-chat-toolbar`)** trong Popout Chat / YouTube Studio, hoặc **Extension Popup (`popup.html`)**.
+  - Hiển thị thanh chip lọc bình luận kèm trạng thái gửi chat (`✓ Sent`, `⚠ Failed`, `⛔ Restricted`, `⏳ Queued`) và tự động tuân thủ **rào chắn 3 luồng (Guardrailed Autonomous Sales Agent)** — tuyệt đối không phản hồi vào luồng `silent_drop`.
 
 ---
 
-## Tính năng cốt lõi & Cơ chế an toàn
+## Tính năng cốt lõi & Mô hình Tự động hóa có Rào chắn an toàn (Guardrailed Autonomous Sales Agent)
 
-### 1. Hỏi đáp khách hàng (Customer Q&A) song ngữ Anh/Việt & Đối chiếu tồn kho sống
-- Tạo bản nháp câu trả lời (`CustomerAnswerDraft` với `is_draft=True`) dựa trên catalog sản phẩm, **tồn kho thời gian thực trong DB** (`_get_live_stock`), FAQ và chính sách bán hàng kèm mã nguồn trích dẫn (`source_id`).
-- Hỗ trợ đầy đủ câu hỏi tiếng Việt (có dấu & không dấu) và tiếng Anh về **giá bán**, **tồn kho thực tế sau khi trừ đơn**, **phí ship COD / Freeship đơn từ \$30.00**, **thời gian giao hàng (3 ngày làm việc)** và **chính sách đổi trả (14 ngày)**.
-- Tự động nhận diện và bỏ qua các bình luận khen ngợi/cảm thán thuần túy (ví dụ: *"mình thấy đèn bàn đẹp quá"*, *"quạt nhìn xịn ghê"*) để không spam mô tả sản phẩm vào khung chat.
-- Chuyển các câu hỏi thiếu bằng chứng, mâu thuẫn dữ liệu hoặc yêu cầu thao tác nhạy cảm (hoàn tiền, đổi giá, khiếu nại) sang trạng thái `needs_review` để người vận hành xử lý.
+### 1. Phân loại hành động tự động 3 luồng (thay thế cơ chế chờ duyệt thủ công)
+- **Luồng 1 — Tự động trả lời ngay (`auto_answer`)**: Toàn bộ câu hỏi tiếng Việt (có dấu & không dấu) và tiếng Anh về **giá bán**, **tồn kho thời gian thực (`_get_live_stock`)**, **thông tin sản phẩm**, **phí ship COD / Freeship đơn từ \$30.00**, **thời gian giao hàng (3 ngày làm việc)** và **chính sách đổi trả (14 ngày)** được AI trả lời thẳng ra YouTube Live Chat kèm mã nguồn trích dẫn (`source_id`).
+- **Luồng 2 — Định tuyến ngoại lệ theo chính sách (`policy_deflection`)**: Với các bình luận nhạy cảm như **yêu cầu hoàn tiền**, **khiếu nại**, **mặc cả giảm giá**, hoặc **câu hỏi ngoài catalog**, AI phản hồi lịch sự theo kịch bản định tuyến (VD: hướng dẫn nhắn mã đơn qua Hotline/Zalo CSKH hoặc nêu rõ giá niêm yết & Freeship), đồng thời tự động ghi nhận vào danh sách **Sự cố / Khiếu nại (`incidents`)** trong báo cáo phiên live để chủ shop hậu kiểm.
+- **Luồng 3 — Chặn im lặng (`silent_drop`)**: Spam link, từ ngữ thô tục, tấn công `prompt_injection`, bình luận chủ kênh/echo và câu khen ngợi thuần túy (*"đèn bàn đẹp quá"*, *"quạt nhìn xịn ghê"*) bị bỏ qua im lặng — tuyệt đối không trả lời ra khung chat và chỉ tăng bộ đếm thống kê an toàn.
 
-### 2. Tự động lên đơn hàng (Auto-Order) & Quản lý tồn kho an toàn
+### 2. Khép kín tự động hóa luồng đơn hàng (Closed-Loop Auto-Order)
+- **Form xác nhận đơn hàng khóa cố định & Google Form Webhook**:
+  - Trang Form tích hợp sẵn (`/confirm/{order_id}`) khóa cố định **Mã đơn + Tên sản phẩm**, cho phép khách chọn số lượng theo tồn kho thực tế (tự tính lại Freeship), bắt buộc **xác minh đúng Email / tài khoản Google đã đặt hàng** (`403 Forbidden` nếu sai tài khoản), và **khóa vĩnh viễn đơn sau 1 lần xác nhận** (`409 Conflict` nếu gửi lại, đồng thời che SĐT/địa chỉ trên link công khai).
+  - Hỗ trợ Webhook `POST /api/webhooks/google-form/confirm-order` + mã `docs/google_form_apps_script.gs` để nối trực tiếp từ Google Form thật (`forms.gle/...`).
+- **Tự động chốt thẳng cho khách quay lại (Returning Customer Auto-Confirm)**: Lưu `default_phone`, `default_shipping_address`, `default_email` vào hồ sơ khách hàng (`customers`) sau lần xác nhận đầu tiên — từ lần mua tiếp theo chỉ cần 1 bình luận `"chốt 1 đèn bàn"` là tự động lên `confirmed / cod`.
+- **Tự động dồn đơn kiểu TPos (Order Merging)**: Nếu cùng 1 `@handle` chốt thêm sản phẩm trong cùng phiên live khi đơn trước chưa giao (`pending` / `confirmed`), hệ thống tự động gộp vào 1 đơn chung, trừ đúng phần tồn kho phát sinh và tự tính lại Freeship (`>= $30.00`).
+- **Tự động hủy đơn treo quá hạn (Auto-Expiry)**: Tác vụ nền tự động (mặc định 20 phút, cấu hình qua `ORDER_PENDING_EXPIRY_MINUTES` hoặc kích hoạt qua `POST /api/orders/expire-pending`) tự hủy các đơn `pending` chưa xác nhận SĐT/địa chỉ và tự hoàn tồn kho về lại cho khách khác.
+
+### 3. Hệ thống Báo cáo chuẩn TPos (5 Phân hệ — `/dashboard` tab Báo cáo TPos)
+1. **Doanh thu & Kết quả kinh doanh**: 6 thẻ KPI (`GMV`, `Net Revenue`, `Tổng đơn & tỷ lệ chốt COD`, `AOV`, `Phí ship & Giảm giá`, `Lợi nhuận gộp ước tính` theo `cost_price`) + Biểu đồ kết hợp Cột + Đường theo giờ/ngày với bộ lọc toàn cục theo ngày và phiên live.
+2. **Hóa đơn & Đối soát COD**: Biểu đồ Donut phân bổ trạng thái đơn, bảng đối soát dòng tiền (`COD dự kiến`, `Đã thực thu`, `Treo chưa thanh toán`, `Đã hủy`, `Hoàn trả`) và Phễu chuyển đổi phiên live (`Comments -> Hot Leads -> Auto-Orders -> Confirmed COD`).
+3. **Sản phẩm bán chạy & Sổ Xuất – Nhập – Tồn**: Top sản phẩm bán chạy theo doanh thu & tỷ trọng %, cùng bảng Xuất–Nhập–Tồn (`Tồn đầu | Xuất bán | Hoàn kho | Tồn cuối | Giá trị tồn | Cảnh báo`: Hết hàng / Sắp hết / Bán chậm / Ổn định).
+4. **Tương tác YouTube Live, AI 3 luồng & Cảnh báo Bom hàng (CRM)**: Tích hợp trực tiếp `ai.operations.session_summarizer` (câu hỏi lặp lại & khuyến nghị), nhật ký Sự cố/Khiếu nại, chỉ số tương đương YouTube (`Total Comments`, `Unique Viewers`, `Paid Messages / Super Chat`), và chấm điểm **Cảnh báo Bom hàng** (`🟢 Uy tín`, `🟡 Cần chú ý`, `🔴 Nguy cơ bom hàng`).
+5. **Xuất báo cáo & In PDF A4**: Xuất 3 file `.csv` chuẩn UTF-8 BOM mở tiếng Việt trên Excel (`Đơn COD`, `Doanh thu SP`, `Xuất–Nhập–Tồn`) và trang **In / Xuất PDF tổng kết phiên live khổ A4** (`GET /reports/print`).
+
+### 4. Tự động lên đơn hàng (Auto-Order) & Quản lý tồn kho an toàn
 - **Hỗ trợ tiếng Việt có dấu, không dấu & tiếng Anh tự nhiên**: Nhận diện chính xác các mẫu chốt đơn phổ biến trên livestream như `"chot 1 den ban"`, `"dat 1 coc su"`, `"lay 1 quat cam tay"`, `"mua 1 binh giu nhiet"`, `"cho em 1 den ban"`, `"chốt 1 cái đèn bàn?"`, `"mua 2 đèn bàn và 3 cốc sứ"`, `"buy 2 LumaNest Desk Lamp"`.
 - **Phân tích số lượng & đơn vị thông minh**:
   - Hỗ trợ hậu tố/tiền tố số lượng (`2x`, `x2`, `3c`, `3 cái`, `2 chiếc`) và số từ tiếng Việt/Anh (`một`/`mot`..`mười`/`muoi`, `one`..`ten`).

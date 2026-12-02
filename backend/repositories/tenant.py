@@ -255,6 +255,11 @@ class CustomerRepository(BaseTenantRepository[CustomerDocument]):
             existing.customer_id,
             {
                 "display_name": customer.display_name or existing.display_name,
+                "default_phone": customer.default_phone or existing.default_phone,
+                "default_shipping_address": (
+                    customer.default_shipping_address or existing.default_shipping_address
+                ),
+                "default_email": customer.default_email or existing.default_email,
                 "tags": sorted(set(existing.tags) | set(customer.tags)),
                 "notes": customer.notes if customer.notes is not None else existing.notes,
                 "last_seen_at": customer.last_seen_at,

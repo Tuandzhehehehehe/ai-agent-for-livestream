@@ -13,8 +13,8 @@ Báo cáo kiểm thử tự động xác minh luồng thu thập bình luận li
 | Số bình luận khôi phục khi khởi động lại (`Cold-Start Repository Read`) | 300 |
 | Số bình luận bị mất (`Lost comments`) | **0** |
 | Số bản ghi bị nhân đôi (`Duplicate records`) | **0** |
-| Độ trễ xử lý trung bình (`Mean latency`) | 5.34 ms |
-| Độ trễ phân vị `p50 / p95 / p99` | 5.05 ms / 7.74 ms / 9.46 ms |
+| Độ trễ xử lý trung bình (`Mean latency`) | 7.28 ms |
+| Độ trễ phân vị `p50 / p95 / p99` | 7.03 ms / 10.7 ms / 13.28 ms |
 
 ## 2. Xác minh Database Design (`livestream_sales_db` - 13 Collections & 7 Redis Key Patterns)
 
@@ -28,7 +28,7 @@ Báo cáo kiểm thử tự động xác minh luồng thu thập bình luận li
 | Đơn hàng khởi tạo ban đầu (`seeded_orders_count`) | `6` đơn hàng |
 | Đơn hàng tự động lên đơn từ bình luận (`auto_orders_created_in_session`) | `9` đơn hàng |
 | Tổng số đơn hàng lưu trong Repository sau phiên (`GET /api/store/orders`) | `15` đơn hàng |
-| Session metrics (`total_comments / drafts_generated / drafts_approved`) | `300 / 218 / 1` |
+| Session metrics (`total_comments / drafts_generated / drafts_approved`) | `300 / 253 / 1` |
 | Cập nhật trạng thái duyệt nháp qua thread (`record_seller_action`) | `edited` |
 | Đồng bộ dữ liệu từ Repository khi khởi động lại (`Cold-Start Hydration`) | `True` |
 
@@ -36,7 +36,7 @@ Báo cáo kiểm thử tự động xác minh luồng thu thập bình luận li
 
 - **Kiểm thử Burst Rate Limit (6 bình luận liên tiếp từ 1 viewer):** `[200, 200, 200, 200, 200, 429]` (5 bình luận đầu `200 OK`, bình luận thứ 6 bị chặn `429 Too Many Requests`).
 - **Số bình luận vi phạm bị chặn (`moderation_status=blocked`):** `12`
-- **Số bình luận chuyển người vận hành (`needs_human_review`):** `136`
+- **Số bình luận chuyển người vận hành (`needs_human_review`):** `12`
 - **Số khách hàng tiềm năng cao (`hot_lead_count`):** `99`
 
 ## 4. Kiểm chứng Multi-Agent, Vector RAG & Nhãn giao diện Extension

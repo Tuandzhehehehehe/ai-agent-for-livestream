@@ -242,6 +242,10 @@ class ProductRepository(BaseTenantRepository[ProductDocument]):
         delta_on_hand: int = 0,
         delta_reserved: int = 0,
         expected_version: int | None = None,
+        movement_type: str | None = None,
+        order_id: str | None = None,
+        session_id: str | None = None,
+        reason: str | None = None,
     ) -> InventoryDocument | None:
         scope_key = build_inventory_scope_key(product_id, variant_id)
         base_query = self._scoped_filter(ctx, {"inventory_scope_key": scope_key}, require_write=True)
@@ -259,6 +263,29 @@ class ProductRepository(BaseTenantRepository[ProductDocument]):
             new_on_hand = max(0, current.quantity_on_hand + delta_on_hand)
             new_reserved = max(0, current.quantity_reserved + delta_reserved)
             in_stock = (new_on_hand - new_reserved) > 0
+            opening_qty = (
+                current.opening_quantity
+                if current.opening_quantity is not None
+                else current.quantity_on_hand
+            )
+            sold_qty = current.sold_quantity + (abs(delta_on_hand) if delta_on_hand < 0 else 0)
+            returned_qty = current.returned_quantity + (delta_on_hand if delta_on_hand > 0 else 0)
+            now = utc_now()
+            movements = list(current.movements or [])
+            if delta_on_hand != 0:
+                movements.append(
+                    {
+                        "timestamp": now.isoformat(),
+                        "session_id": session_id,
+                        "order_id": order_id,
+                        "movement_type": movement_type or ("sale_out" if delta_on_hand < 0 else "stock_return"),
+                        "delta": delta_on_hand,
+                        "quantity_after": new_on_hand,
+                        "reason": reason or "",
+                    }
+                )
+                if len(movements) > 200:
+                    movements = movements[-200:]
 
             try:
                 raw = await self._inventory.collection.find_one_and_update(
@@ -271,8 +298,12 @@ class ProductRepository(BaseTenantRepository[ProductDocument]):
                         "$set": {
                             "quantity_on_hand": new_on_hand,
                             "quantity_reserved": new_reserved,
+                            "opening_quantity": opening_qty,
+                            "sold_quantity": sold_qty,
+                            "returned_quantity": returned_qty,
+                            "movements": movements,
                             "in_stock": in_stock,
-                            "updated_at": utc_now(),
+                            "updated_at": now,
                         },
                         "$inc": {"version": 1},
                     },

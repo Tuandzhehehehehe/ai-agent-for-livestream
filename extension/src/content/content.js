@@ -117,7 +117,7 @@
       return true;
     }
     if (
-      /(?:Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!|Updated\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+tạo\s+đơn\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+cập\s+nhật\s+đơn\s+#ORD-(?:LIVE|DEMO)-\d+|Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|the\s+catalog\s+lists\s+\d+\s+simulated\s+units|có\s+giá\s+niêm\s+yết\s+là\s+\$\d)/i.test(
+      /(?:Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!|Updated\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Merged\s+into\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Auto-confirmed\s+COD\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+(?:tạo|chốt|cập\s+nhật|dồn\s+thêm\s+vào|tự\s+động\s+chốt\s+thẳng)\s+(?:đơn\s+(?:COD\s+)?)?#ORD-(?:LIVE|DEMO)-\d+|Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|the\s+catalog\s+lists\s+\d+\s+simulated\s+units|có\s+giá\s+niêm\s+yết\s+là\s+\$\d)/i.test(
         text
       )
     ) {
@@ -966,6 +966,7 @@
     const avatarUrl =
       msgNode.querySelector('#author-photo img, #img')?.getAttribute('src') || '';
 
+    const isPaid = Boolean(msgNode.matches?.('yt-live-chat-paid-message-renderer'));
     sendRuntimeMessage(
       {
         type: 'NEW_COMMENT',
@@ -974,7 +975,8 @@
           sender,
           text,
           authorType,
-          timestamp: Date.now()
+          timestamp: Date.now(),
+          isPaid
         }
       },
       (res, error) => {
@@ -1006,9 +1008,16 @@
         aiMessages.set(cid, record);
         upsertChip(record);
 
-        const rawAutoReply = record.answer_draft?.answer || record.reason || '';
+        // Strict 3-lane guardrail: NEVER reply to Lane 3 (silent_drop) or blocked moderation comments
+        const isSilentDrop =
+          record.action_lane === 'silent_drop' ||
+          record.moderation_status === 'blocked' ||
+          record.intent === 'spam_or_irrelevant' ||
+          record.intent === 'prompt_injection';
+        const rawAutoReply = isSilentDrop ? '' : (record.answer_draft?.answer || '');
         if (
           isAutoReplyEnabled &&
+          !isSilentDrop &&
           !autoRepliedIds.has(cid) &&
           rawAutoReply
         ) {

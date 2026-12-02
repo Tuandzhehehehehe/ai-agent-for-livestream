@@ -11,11 +11,11 @@ from pathlib import Path
 import re
 import statistics
 import time
-from typing import Any
+from typing import Any, get_type_hints
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
@@ -169,31 +169,45 @@ class InProcessAppClient:
         kwargs.update(path_params)
 
         sig = inspect.signature(endpoint)
+        try:
+            resolved_hints = get_type_hints(endpoint)
+        except Exception:
+            resolved_hints = {}
         for param_name, param in sig.parameters.items():
             if param_name in kwargs:
                 continue
-            if param_name in query_params:
-                raw_val = query_params[param_name]
-                if param.annotation in (int, "int", "int = Query(default=100, ge=1, le=MAX_STORED_COMMENTS)") or param_name == "limit":
+            resolved_ann = resolved_hints.get(param_name, param.annotation)
+            alias_name = getattr(param.default, "alias", None)
+            matched_q_key = (
+                param_name
+                if param_name in query_params
+                else (alias_name if alias_name and alias_name in query_params else None)
+            )
+            if matched_q_key is not None:
+                raw_val = query_params[matched_q_key]
+                ann_str = str(resolved_ann)
+                if resolved_ann in (int, "int") or param_name == "limit":
                     kwargs[param_name] = int(raw_val)
+                elif resolved_ann in (float, "float") or "float" in ann_str:
+                    kwargs[param_name] = float(raw_val)
                 else:
                     kwargs[param_name] = raw_val
             elif json_body is not None and param_name == "payload":
-                ann = param.annotation
-                if ann in (LiveCommentPayload, "LiveCommentPayload"):
-                    kwargs[param_name] = LiveCommentPayload.model_validate(json_body)
-                elif ann in (ThreadMessage, "ThreadMessage"):
-                    kwargs[param_name] = ThreadMessage.model_validate(json_body)
-                elif ann in (AgentChatRequest, "AgentChatRequest"):
-                    kwargs[param_name] = AgentChatRequest.model_validate(json_body)
-                elif ann in (VectorRAGSearchRequest, "VectorRAGSearchRequest"):
-                    kwargs[param_name] = VectorRAGSearchRequest.model_validate(json_body)
-                elif ann in (OrderUpdateStatusRequest, "OrderUpdateStatusRequest"):
-                    kwargs[param_name] = OrderUpdateStatusRequest.model_validate(json_body)
-                elif ann in (OrderConfirmFormRequest, "OrderConfirmFormRequest"):
-                    kwargs[param_name] = OrderConfirmFormRequest.model_validate(json_body)
-                elif isinstance(ann, type) and issubclass(ann, BaseModel):
+                ann = resolved_ann
+                if isinstance(ann, type) and issubclass(ann, BaseModel):
                     kwargs[param_name] = ann.model_validate(json_body)
+                elif ann == "LiveCommentPayload":
+                    kwargs[param_name] = LiveCommentPayload.model_validate(json_body)
+                elif ann == "ThreadMessage":
+                    kwargs[param_name] = ThreadMessage.model_validate(json_body)
+                elif ann == "AgentChatRequest":
+                    kwargs[param_name] = AgentChatRequest.model_validate(json_body)
+                elif ann == "VectorRAGSearchRequest":
+                    kwargs[param_name] = VectorRAGSearchRequest.model_validate(json_body)
+                elif ann == "OrderUpdateStatusRequest":
+                    kwargs[param_name] = OrderUpdateStatusRequest.model_validate(json_body)
+                elif ann == "OrderConfirmFormRequest":
+                    kwargs[param_name] = OrderConfirmFormRequest.model_validate(json_body)
                 else:
                     kwargs[param_name] = json_body
             elif isinstance(param.default, BaseModel) or hasattr(param.default, "default"):
@@ -211,9 +225,13 @@ class InProcessAppClient:
                 headers=dict(exc.headers or {}),
             )
 
-        if isinstance(res, HTMLResponse):
-            body_text = res.body.decode("utf-8") if isinstance(res.body, bytes) else str(res.body)
-            return InProcessResponse(status_code=res.status_code, text=body_text)
+        if isinstance(res, Response):
+            body_text = res.body.decode("utf-8-sig") if isinstance(res.body, bytes) else str(res.body)
+            return InProcessResponse(
+                status_code=res.status_code,
+                text=body_text,
+                headers=dict(res.headers),
+            )
 
         serialized = self._serialize_result(res)
         return InProcessResponse(

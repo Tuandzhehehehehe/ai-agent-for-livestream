@@ -188,6 +188,7 @@ class ProductDocument(TenantDocumentModel):
     category: ShortStr
     subcategory: str = Field(default="", max_length=120)
     price: float = Field(..., ge=0.0)
+    cost_price: float = Field(default=0.0, ge=0.0)
     currency: CurrencyStr = "USD"
     short_description: str = Field(default="", max_length=1000)
     key_benefits: list[str] = Field(default_factory=list)
@@ -216,6 +217,10 @@ class InventoryDocument(TenantDocumentModel):
     inventory_scope_key: str = Field(default="")
     quantity_on_hand: int = Field(default=0, ge=0)
     quantity_reserved: int = Field(default=0, ge=0)
+    opening_quantity: int | None = Field(default=None, ge=0)
+    sold_quantity: int = Field(default=0, ge=0)
+    returned_quantity: int = Field(default=0, ge=0)
+    movements: list[dict[str, Any]] = Field(default_factory=list)
     in_stock: bool = True
     stock_note: str = Field(default="", max_length=500)
     version: int = Field(default=1, ge=1)
@@ -270,6 +275,9 @@ class CustomerDocument(TenantDocumentModel):
     platform: LivestreamPlatform
     platform_user_handle: ShortStr
     display_name: str = Field(default="", max_length=200)
+    default_phone: str | None = Field(default=None, max_length=64)
+    default_shipping_address: str | None = Field(default=None, max_length=500)
+    default_email: str | None = Field(default=None, max_length=256)
     tags: list[str] = Field(default_factory=list)
     notes: str | None = Field(default=None, max_length=2000)
     first_seen_at: datetime = Field(default_factory=utc_now)
@@ -311,6 +319,8 @@ class LivestreamCommentDocument(TenantDocumentModel):
     lead_label: str | None = None
     lead_score: int | None = Field(default=None, ge=0, le=100)
     matched_product_ids: list[SafeIdStr] = Field(default_factory=list)
+    action_lane: str | None = Field(default=None, max_length=64)
+    is_paid_message: bool = False
     safety_blocked: bool = False
     safety_reason: str | None = None
 

@@ -1,0 +1,1389 @@
+"""Closed-loop livestream order lifecycle: auto-order, merging, confirmation, and auto-expiry."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timezone
+import json
+import logging
+import os
+import re
+from typing import TYPE_CHECKING, Any, Literal
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from fastapi import HTTPException
+
+from ai.data import load_synthetic_data
+from backend.comment_classifier import make_live_reply
+from backend.database import (
+    CustomerDocument,
+    DatabaseError,
+    OrderDocument,
+    OrderItemSnapshot,
+    OrderStatus,
+    PaymentStatus,
+    utc_now,
+)
+from backend.order_parser import (
+    LABELED_PHONE_PATTERN,
+    PHONE_PATTERN,
+    OrderParseAttempt,
+    extract_phone_number,
+    extract_shipping_address,
+    is_vietnamese_text,
+    looks_like_standalone_address,
+    normalize_phone_digits,
+    to_safe_id,
+)
+from backend.schemas import (
+    ORDER_PENDING_EXPIRY_MINUTES,
+    AnswerSourceResponse,
+    ClassifiedLiveComment,
+    LiveCommentPayload,
+    OrderConfirmFormRequest,
+    OrderUpdateStatusRequest,
+)
+
+if TYPE_CHECKING:
+    from backend.runtime import AppRuntime
+
+logger = logging.getLogger(__name__)
+
+_FREESHIP_THRESHOLD = 30.0
+_STANDARD_SHIPPING_FEE = 4.99
+_LOCKED_ORDER_STATUSES = frozenset(
+    {
+        "cancelled",
+        "packing",
+        "shipped",
+        "delivered",
+        "refund_requested",
+        "refunded",
+    }
+)
+
+
+def calculate_shipping_fee(subtotal: float) -> float:
+    return 0.0 if subtotal >= _FREESHIP_THRESHOLD else _STANDARD_SHIPPING_FEE
+
+
+def order_needs_shipping_info(order_doc: OrderDocument) -> bool:
+    addr_low = (order_doc.shipping_address or "").strip().lower()
+    return (
+        not addr_low
+        or addr_low.startswith("pending")
+        or "(phone: pending)" in addr_low
+    )
+
+
+def is_order_locked_for_confirm(order_doc: OrderDocument) -> bool:
+    if order_doc.status in _LOCKED_ORDER_STATUSES:
+        return True
+    if order_doc.status == "confirmed":
+        if not order_needs_shipping_info(order_doc) or "[confirmed_via:" in (order_doc.notes or ""):
+            return True
+    return False
+
+
+def mask_handle(raw: str) -> str:
+    clean = (raw or "").strip()
+    if not clean:
+        return "***"
+    prefix = "@" if clean.startswith("@") else ""
+    body = clean.lstrip("@")
+    if len(body) <= 4:
+        return f"{prefix}{body[:1]}***"
+    return f"{prefix}{body[:3]}***{body[-3:]}"
+
+
+def mask_shipping_info(raw: str) -> str:
+    clean = (raw or "").strip()
+    if not clean or clean.lower().startswith("pending"):
+        return "Pending customer phone & shipping address"
+    masked = re.sub(r"(\d{3})\d{3,6}(\d{3})", r"\1****\2", clean)
+    addr_part = re.sub(r"\s*\(Phone:[^)]*\)\s*$", "", masked).strip()
+    phone_match = re.search(r"\(Phone:\s*([^)]+)\)", masked)
+    phone_display = f" (Phone: {phone_match.group(1).strip()})" if phone_match else ""
+    if len(addr_part) > 10:
+        addr_part = f"{addr_part[:6]}***{addr_part[-4:]}"
+    return f"{addr_part}{phone_display}"
+
+
+def normalize_account_key(val: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (val or "").strip().lstrip("@").casefold())
+
+
+def verify_google_id_token_sync(id_token: str, expected_client_id: str) -> str:
+    url = (
+        "https://oauth2.googleapis.com/tokeninfo?id_token="
+        + urllib.parse.quote(id_token.strip(), safe="")
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "invalid_google_token",
+                "message": "Không thể xác thực tài khoản Google. Vui lòng đăng nhập lại.",
+            },
+        ) from exc
+    if str(data.get("aud", "")).strip() != expected_client_id:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "invalid_google_audience",
+                "message": "Token Google không hợp lệ cho ứng dụng này.",
+            },
+        )
+    email = str(data.get("email", "")).strip().lower()
+    email_verified = str(data.get("email_verified", "")).strip().lower() == "true"
+    if not email or not email_verified:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "unverified_google_email",
+                "message": "Tài khoản Google chưa xác minh email.",
+            },
+        )
+    return email
+
+
+def apply_shipping_update_to_order(
+    rt: AppRuntime,
+    ord_doc: OrderDocument,
+    new_phone: str | None,
+    new_addr: str | None,
+    comment_id: str,
+) -> OrderDocument:
+    prev_addr_raw = ord_doc.shipping_address or ""
+    prev_phone = extract_phone_number(prev_addr_raw)
+    prev_addr: str | None = None
+    if prev_addr_raw and not prev_addr_raw.lower().startswith("pending"):
+        stripped_prev = re.sub(r"\s*\(Phone:[^)]*\)\s*$", "", prev_addr_raw).strip()
+        if stripped_prev and not stripped_prev.lower().startswith("pending"):
+            prev_addr = stripped_prev
+
+    merged_phone = new_phone or prev_phone
+    merged_addr = new_addr or prev_addr
+    if merged_phone and merged_addr:
+        ord_doc.shipping_address = f"{merged_addr} (Phone: {merged_phone})"[:500]
+        ord_doc.status = "confirmed"
+        ord_doc.payment_status = "cod"
+    elif merged_addr:
+        ord_doc.shipping_address = f"{merged_addr} (Phone: pending)"[:500]
+    elif merged_phone:
+        ord_doc.shipping_address = f"Pending shipping address (Phone: {merged_phone})"[:500]
+
+    tag = f"[comment_id:{comment_id}]"
+    if tag not in (ord_doc.notes or ""):
+        ord_doc.notes = f"{tag} {ord_doc.notes or ''}".strip()[:1000]
+    rt.sync_live_order(ord_doc)
+    return ord_doc
+
+
+async def save_customer_default_shipping(
+    rt: AppRuntime,
+    *,
+    customer_id: str,
+    handle: str,
+    display_name: str,
+    phone: str | None = None,
+    address: str | None = None,
+    email: str | None = None,
+    extra_tags: tuple[str, ...] = ("livestream_buyer",),
+) -> None:
+    """Persist buyer's default phone/address/email for returning customer auto-confirmation."""
+    facade = rt.facade
+    if facade is None or not (phone or address or email):
+        return
+    try:
+        existing = await facade.customers.get_by_id(rt.tenant_ctx, customer_id)
+        if existing is None:
+            existing = await facade.customers.get_by_platform_identity(
+                rt.tenant_ctx, "youtube", handle
+            )
+        tags = sorted(set((existing.tags if existing else [])) | set(extra_tags))
+        notes = (existing.notes or "") if existing else ""
+        if email:
+            email_tag = f"[buyer_email:{email}]"
+            if email_tag not in notes:
+                notes = f"{email_tag} {notes}".strip()[:2000]
+        await facade.customers.upsert_customer_profile(
+            rt.tenant_ctx,
+            CustomerDocument(
+                store_id=rt.store_id,
+                customer_id=(
+                    existing.customer_id
+                    if existing
+                    else (customer_id or to_safe_id(f"cust-{handle.lstrip('@').lower()}"))
+                ),
+                platform="youtube",
+                platform_user_handle=handle[:256],
+                display_name=(display_name or handle.lstrip("@") or "Viewer")[:200],
+                default_phone=phone or (existing.default_phone if existing else None),
+                default_shipping_address=(
+                    (address[:500] if address else None)
+                    or (existing.default_shipping_address if existing else None)
+                ),
+                default_email=email or (existing.default_email if existing else None),
+                tags=tags,
+                notes=notes or None,
+            ),
+        )
+    except DatabaseError as exc:
+        logger.warning("Failed to save customer default shipping profile %s: %s", handle, exc)
+
+
+async def get_customer_saved_shipping(
+    rt: AppRuntime,
+    customer_id: str,
+    handle: str,
+) -> tuple[str | None, str | None, str | None]:
+    facade = rt.facade
+    if facade is None:
+        return None, None, None
+    try:
+        cust_doc = await facade.customers.get_by_id(rt.tenant_ctx, customer_id)
+        if cust_doc is None:
+            cust_doc = await facade.customers.get_by_platform_identity(
+                rt.tenant_ctx, "youtube", handle
+            )
+        if cust_doc is not None:
+            return (
+                cust_doc.default_phone,
+                cust_doc.default_shipping_address,
+                cust_doc.default_email,
+            )
+    except DatabaseError:
+        pass
+    return None, None, None
+
+
+async def find_viewer_pending_orders(
+    rt: AppRuntime,
+    handle: str,
+    *,
+    include_confirmed_missing_shipping: bool = False,
+) -> list[OrderDocument]:
+    candidates: list[OrderDocument] = []
+    seen_ids: set[str] = set()
+    norm_handle = handle.casefold()
+
+    def _eligible(o: OrderDocument) -> bool:
+        if o.customer_handle.casefold() != norm_handle:
+            return False
+        if o.status == "pending":
+            return True
+        return bool(
+            include_confirmed_missing_shipping
+            and o.status == "confirmed"
+            and order_needs_shipping_info(o)
+        )
+
+    for o in rt.live_orders:
+        if _eligible(o) and o.order_id not in seen_ids:
+            candidates.append(o)
+            seen_ids.add(o.order_id)
+
+    facade = rt.facade
+    if facade is not None:
+        try:
+            db_orders = await facade.orders.list_orders(
+                rt.tenant_ctx, customer_handle=handle, limit=20
+            )
+            for o in db_orders:
+                if _eligible(o) and o.order_id not in seen_ids:
+                    candidates.append(o)
+                    seen_ids.add(o.order_id)
+        except DatabaseError:
+            pass
+    return candidates
+
+
+async def find_viewer_mergeable_order(
+    rt: AppRuntime,
+    handle: str,
+) -> OrderDocument | None:
+    """Return the viewer's most recent active unshipped order in the current livestream session."""
+    norm_handle = handle.strip().casefold()
+    candidates: list[OrderDocument] = []
+    seen_ids: set[str] = set()
+
+    def _can_merge(o: OrderDocument) -> bool:
+        return (
+            o.customer_handle.casefold() == norm_handle
+            and o.session_id == rt.session_id
+            and o.status in {"pending", "confirmed"}
+            and o.order_id not in seen_ids
+        )
+
+    for o in rt.live_orders:
+        if _can_merge(o):
+            candidates.append(o)
+            seen_ids.add(o.order_id)
+
+    facade = rt.facade
+    if facade is not None:
+        try:
+            db_orders = await facade.orders.list_orders(
+                rt.tenant_ctx, customer_handle=handle, limit=20
+            )
+            for o in db_orders:
+                if _can_merge(o):
+                    candidates.append(o)
+                    seen_ids.add(o.order_id)
+        except DatabaseError:
+            pass
+    return candidates[0] if candidates else None
+
+
+async def _adjust_stock_safe(
+    rt: AppRuntime,
+    *,
+    product_id: str,
+    delta_on_hand: int,
+    movement_type: str | None = None,
+    order_id: str | None = None,
+    session_id: str | None = None,
+    reason: str | None = None,
+) -> None:
+    """Update both in-memory fallback stock counter and MongoDB inventory ledger."""
+    rt.in_memory_stock_sold[product_id] = max(
+        0, rt.in_memory_stock_sold.get(product_id, 0) - delta_on_hand
+    )
+    facade = rt.facade
+    if facade is not None:
+        try:
+            await facade.products.adjust_inventory_quantity(
+                rt.tenant_ctx,
+                product_id=product_id,
+                delta_on_hand=delta_on_hand,
+                movement_type=movement_type,
+                order_id=order_id,
+                session_id=session_id,
+                reason=reason,
+            )
+        except DatabaseError as exc:
+            logger.warning(
+                "Failed to adjust stock for product %s (order %s): %s",
+                product_id,
+                order_id,
+                exc,
+            )
+
+
+async def _merge_items_into_order(
+    rt: AppRuntime,
+    merge_target: OrderDocument,
+    order_attempt: OrderParseAttempt,
+    *,
+    comment_id: str,
+    customer_id: str,
+    clean_handle: str,
+    clean_name: str,
+) -> OrderDocument:
+    """TPos Order Merging (Dồn đơn): merge additional items into an existing active order."""
+    items_by_pid = {it.product_id: it for it in merge_target.items}
+    for prod, qty in order_attempt.items:
+        if prod.id in items_by_pid:
+            it_snap = items_by_pid[prod.id]
+            new_q = min(20, it_snap.quantity + qty)
+            added_q = new_q - it_snap.quantity
+            it_snap.quantity = new_q
+            it_snap.line_total = round(float(it_snap.unit_price) * new_q, 2)
+        else:
+            added_q = qty
+            new_snap = OrderItemSnapshot(
+                product_id=prod.id,
+                sku_code=f"SKU-{prod.id.replace('SYN-', '')}",
+                product_name=prod.name,
+                quantity=qty,
+                unit_price=float(prod.price),
+                line_total=round(float(prod.price) * qty, 2),
+            )
+            merge_target.items.append(new_snap)
+            items_by_pid[prod.id] = new_snap
+
+        if added_q > 0:
+            await _adjust_stock_safe(
+                rt,
+                product_id=prod.id,
+                delta_on_hand=-added_q,
+                movement_type="order_merge_sale",
+                order_id=merge_target.order_id,
+                session_id=rt.session_id,
+                reason=f"Merged from comment {comment_id}",
+            )
+
+    new_sub = round(sum(float(it.line_total) for it in merge_target.items), 2)
+    new_ship = calculate_shipping_fee(new_sub)
+    merge_target.subtotal = new_sub
+    merge_target.shipping_fee = new_ship
+    merge_target.total_amount = round(
+        new_sub + new_ship - float(merge_target.discount_amount or 0.0), 2
+    )
+    if order_attempt.phone or order_attempt.shipping_address:
+        apply_shipping_update_to_order(
+            rt, merge_target, order_attempt.phone, order_attempt.shipping_address, comment_id
+        )
+    tag_merge = f"[merged_order] [comment_id:{comment_id}]"
+    if tag_merge not in (merge_target.notes or ""):
+        merge_target.notes = f"{tag_merge} {merge_target.notes or ''}".strip()[:1000]
+
+    rt.sync_live_order(merge_target)
+    if rt.facade is not None:
+        try:
+            await rt.facade.orders.upsert_order(rt.tenant_ctx, merge_target)
+        except DatabaseError as exc:
+            logger.warning("Failed to persist merged order %s: %s", merge_target.order_id, exc)
+    if order_attempt.phone and order_attempt.shipping_address:
+        await save_customer_default_shipping(
+            rt,
+            customer_id=customer_id,
+            handle=clean_handle,
+            display_name=clean_name,
+            phone=order_attempt.phone,
+            address=order_attempt.shipping_address,
+        )
+    return merge_target
+
+
+async def _create_new_live_order(
+    rt: AppRuntime,
+    order_attempt: OrderParseAttempt,
+    *,
+    comment_id: str,
+    raw_text: str,
+    customer_id: str,
+    clean_handle: str,
+    clean_name: str,
+) -> tuple[OrderDocument, bool]:
+    """Create a brand new order, auto-confirming COD if customer has saved default shipping."""
+    order_id = await rt.next_order_id()
+    snapshots: list[OrderItemSnapshot] = []
+    subtotal = 0.0
+    for prod, qty in order_attempt.items:
+        line_total = round(float(prod.price) * qty, 2)
+        subtotal = round(subtotal + line_total, 2)
+        snapshots.append(
+            OrderItemSnapshot(
+                product_id=prod.id,
+                sku_code=f"SKU-{prod.id.replace('SYN-', '')}",
+                product_name=prod.name,
+                quantity=qty,
+                unit_price=float(prod.price),
+                line_total=line_total,
+            )
+        )
+    shipping_fee = calculate_shipping_fee(subtotal)
+    total_amount = round(subtotal + shipping_fee, 2)
+
+    was_returning_auto_confirmed = False
+    eff_phone = order_attempt.phone
+    eff_addr = order_attempt.shipping_address
+    if not (eff_phone and eff_addr):
+        saved_phone, saved_addr, _ = await get_customer_saved_shipping(
+            rt, customer_id, clean_handle
+        )
+        if saved_phone and saved_addr:
+            eff_phone = eff_phone or saved_phone
+            eff_addr = eff_addr or saved_addr
+            was_returning_auto_confirmed = True
+
+    has_shipping_details = bool(eff_phone and eff_addr)
+    order_status: OrderStatus = "confirmed" if has_shipping_details else "pending"
+    pay_status: PaymentStatus = "cod" if has_shipping_details else "unpaid"
+    if has_shipping_details:
+        ship_addr = f"{eff_addr} (Phone: {eff_phone})"
+    elif eff_addr:
+        ship_addr = f"{eff_addr} (Phone: pending)"
+    elif eff_phone:
+        ship_addr = f"Pending shipping address (Phone: {eff_phone})"
+    else:
+        ship_addr = "Pending customer phone & shipping address"
+
+    returning_tag = "[returning_auto_confirmed] " if was_returning_auto_confirmed else ""
+    order_doc = OrderDocument(
+        store_id=rt.store_id,
+        order_id=order_id,
+        session_id=rt.session_id,
+        customer_id=customer_id,
+        customer_handle=clean_handle[:256],
+        customer_name=clean_name[:256],
+        platform="youtube",
+        status=order_status,
+        payment_status=pay_status,
+        items=snapshots,
+        subtotal=subtotal,
+        shipping_fee=shipping_fee,
+        discount_amount=0.0,
+        total_amount=total_amount,
+        currency="USD",
+        shipping_address=ship_addr[:500],
+        notes=f"{returning_tag}[comment_id:{comment_id}] Auto-order from comment: {raw_text[:200]}",
+    )
+    rt.live_orders.insert(0, order_doc)
+
+    if rt.facade is not None:
+        try:
+            await rt.facade.orders.upsert_order(rt.tenant_ctx, order_doc)
+        except DatabaseError as exc:
+            logger.warning("Failed to persist auto-order %s: %s", order_id, exc)
+
+    for prod, qty in order_attempt.items:
+        await _adjust_stock_safe(
+            rt,
+            product_id=prod.id,
+            delta_on_hand=-qty,
+            movement_type="sale_out",
+            order_id=order_id,
+            session_id=rt.session_id,
+            reason=f"Auto-order from {clean_handle}",
+        )
+
+    if order_attempt.phone and order_attempt.shipping_address:
+        await save_customer_default_shipping(
+            rt,
+            customer_id=customer_id,
+            handle=clean_handle,
+            display_name=clean_name,
+            phone=order_attempt.phone,
+            address=order_attempt.shipping_address,
+        )
+    return order_doc, was_returning_auto_confirmed
+
+
+def _format_order_reply_text(
+    rt: AppRuntime,
+    order_doc: OrderDocument,
+    *,
+    is_vi: bool,
+    was_merged: bool,
+    was_returning_auto_confirmed: bool,
+) -> str:
+    items_desc = ", ".join(f"{it.quantity}x {it.product_name}" for it in order_doc.items)
+    short_items_desc = (
+        items_desc if len(items_desc) <= 46 else f"{items_desc[:43].rstrip()}..."
+    )
+    confirm_url = rt.build_order_confirm_url(order_doc.order_id)
+    freeship_tag = " (Freeship!)" if order_doc.shipping_fee == 0.0 else ""
+
+    if was_merged:
+        if is_vi:
+            status_note = (
+                "Đã xác nhận COD."
+                if order_doc.status == "confirmed"
+                else f"Xác nhận tại: {confirm_url}"
+            )
+            return f"Đã dồn thêm vào đơn #{order_doc.order_id} ({short_items_desc}, tổng ${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
+        status_note = (
+            "Confirmed COD."
+            if order_doc.status == "confirmed"
+            else f"Confirm here: {confirm_url}"
+        )
+        return f"Merged into Order #{order_doc.order_id}! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
+
+    if was_returning_auto_confirmed:
+        return (
+            f"Đã tự động chốt thẳng đơn COD #{order_doc.order_id} ({short_items_desc}, tổng ${order_doc.total_amount:.2f}{freeship_tag}) theo SĐT & địa chỉ đã lưu của bạn!"
+            if is_vi
+            else f"Auto-confirmed COD Order #{order_doc.order_id}! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}) using your saved phone & address!"
+        )
+
+    if is_vi:
+        status_note = (
+            "Đã xác nhận giao hàng COD."
+            if order_doc.status == "confirmed"
+            else f"Điền SĐT & địa chỉ tại: {confirm_url}"
+        )
+        return f"Đã tạo đơn #{order_doc.order_id} ({short_items_desc}, tổng ${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
+
+    status_note = (
+        "Confirmed COD."
+        if order_doc.status == "confirmed"
+        else f"Confirm phone & address: {confirm_url}"
+    )
+    return f"Order #{order_doc.order_id} created! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
+
+
+async def process_auto_order_intent(
+    rt: AppRuntime,
+    payload: LiveCommentPayload,
+    order_attempt: OrderParseAttempt,
+    result: ClassifiedLiveComment,
+) -> None:
+    """Handle parsed purchase intent: validate qty/stock, dedupe/merge/create, and populate result."""
+    is_vi = is_vietnamese_text(payload.text)
+    if order_attempt.invalid_quantity_reason is not None:
+        result.action_lane = "policy_deflection"
+        result.incident_logged = True
+        result.needs_human_review = False
+        result.reason = order_attempt.invalid_quantity_reason
+        result.answer_draft = make_live_reply(
+            order_attempt.invalid_quantity_reason,
+            intent="consequential_action",
+            reason=order_attempt.invalid_quantity_reason,
+        )
+        return
+
+    if not order_attempt.items:
+        return
+
+    async with rt.order_lock:
+        clean_handle = payload.sender.strip() or "@viewer"
+        clean_name = clean_handle.lstrip("@").strip() or "Livestream Buyer"
+        customer_id = to_safe_id(f"cust-{clean_name.lower()}")
+        requested_sig = tuple(sorted((p.id, int(q)) for p, q in order_attempt.items))
+
+        existing_dup: OrderDocument | None = None
+        for prev_ord in await find_viewer_pending_orders(rt, clean_handle):
+            prev_sig = tuple(sorted((it.product_id, int(it.quantity)) for it in prev_ord.items))
+            if prev_sig == requested_sig:
+                existing_dup = prev_ord
+                break
+
+        merge_target = (
+            await find_viewer_mergeable_order(rt, clean_handle)
+            if existing_dup is None
+            else None
+        )
+
+        is_followup_shipping_update = bool(
+            existing_dup is not None
+            and (order_attempt.phone or order_attempt.shipping_address)
+        )
+        out_of_stock_items: list[Any] = []
+        insufficient_items: list[tuple[Any, int, int]] = []
+        if not is_followup_shipping_update:
+            for prod, qty in order_attempt.items:
+                avail_qty = await rt.get_live_stock(prod.id, prod.stock_quantity)
+                if avail_qty <= 0:
+                    out_of_stock_items.append(prod)
+                elif qty > avail_qty and existing_dup is None:
+                    insufficient_items.append((prod, qty, avail_qty))
+
+        if out_of_stock_items:
+            oos_names = ", ".join(p.name for p in out_of_stock_items)
+            oos_msg = (
+                f"Rất tiếc, sản phẩm {oos_names} hiện đã hết hàng (tồn kho: 0) nên chưa thể lên đơn."
+                if is_vi
+                else f"Sorry, {oos_names} is currently out of stock (0 available) and cannot be ordered right now."
+            )
+            result.intent = "stock_question"
+            result.action_lane = "auto_answer"
+            result.incident_logged = False
+            result.needs_human_review = False
+            result.reason = None
+            result.answer_draft = make_live_reply(
+                oos_msg,
+                intent="stock_question",
+                sources=[
+                    AnswerSourceResponse(
+                        source_type="product",
+                        source_id=p.id,
+                        title=p.name,
+                        excerpt=p.description,
+                    )
+                    for p in out_of_stock_items
+                ],
+            )
+            return
+
+        if insufficient_items:
+            prod, req_qty, avail_qty = insufficient_items[0]
+            ins_reason = (
+                f"Số lượng đặt ({req_qty}) cho {prod.name} vượt quá tồn kho hiện tại (chỉ còn {avail_qty} sản phẩm)."
+                if is_vi
+                else f"Requested quantity ({req_qty}) for {prod.name} exceeds available stock ({avail_qty} remaining)."
+            )
+            result.intent = "stock_question"
+            result.action_lane = "auto_answer"
+            result.incident_logged = False
+            result.needs_human_review = False
+            result.reason = ins_reason
+            result.answer_draft = make_live_reply(
+                ins_reason,
+                intent="stock_question",
+                sources=[
+                    AnswerSourceResponse(
+                        source_type="product",
+                        source_id=prod.id,
+                        title=prod.name,
+                        excerpt=prod.description,
+                    )
+                ],
+                reason=ins_reason,
+            )
+            return
+
+        was_merged = False
+        was_returning_auto_confirmed = False
+        if existing_dup is not None:
+            order_doc = apply_shipping_update_to_order(
+                rt, existing_dup, order_attempt.phone, order_attempt.shipping_address, result.comment_id
+            )
+            if rt.facade is not None:
+                try:
+                    await rt.facade.orders.upsert_order(rt.tenant_ctx, order_doc)
+                except DatabaseError as exc:
+                    logger.warning("Failed to update duplicate order %s: %s", order_doc.order_id, exc)
+            if order_attempt.phone and order_attempt.shipping_address:
+                await save_customer_default_shipping(
+                    rt,
+                    customer_id=customer_id,
+                    handle=clean_handle,
+                    display_name=clean_name,
+                    phone=order_attempt.phone,
+                    address=order_attempt.shipping_address,
+                )
+        elif merge_target is not None:
+            was_merged = True
+            order_doc = await _merge_items_into_order(
+                rt,
+                merge_target,
+                order_attempt,
+                comment_id=result.comment_id,
+                customer_id=customer_id,
+                clean_handle=clean_handle,
+                clean_name=clean_name,
+            )
+        else:
+            order_doc, was_returning_auto_confirmed = await _create_new_live_order(
+                rt,
+                order_attempt,
+                comment_id=result.comment_id,
+                raw_text=payload.text,
+                customer_id=customer_id,
+                clean_handle=clean_handle,
+                clean_name=clean_name,
+            )
+
+        confirm_text = _format_order_reply_text(
+            rt,
+            order_doc,
+            is_vi=is_vi,
+            was_merged=was_merged,
+            was_returning_auto_confirmed=was_returning_auto_confirmed,
+        )
+        result.auto_order = order_doc.model_dump(mode="json")
+        result.action_lane = "auto_answer"
+        result.incident_logged = False
+        result.lead_score = 98
+        result.lead_label = "hot"
+        result.needs_human_review = False
+        result.reason = None
+        result.answer_draft = make_live_reply(
+            confirm_text,
+            intent=result.intent,
+            sources=[
+                AnswerSourceResponse(
+                    source_type="product",
+                    source_id=prod.id,
+                    title=prod.name,
+                    excerpt=prod.description,
+                )
+                for prod, _ in order_attempt.items
+            ],
+        )
+
+
+async def process_followup_shipping_comment(
+    rt: AppRuntime,
+    payload: LiveCommentPayload,
+    result: ClassifiedLiveComment,
+) -> None:
+    """Attach standalone phone / shipping address follow-up comments to the viewer's open order."""
+    follow_phone = extract_phone_number(payload.text)
+    follow_addr = extract_shipping_address(payload.text)
+    if follow_phone and not follow_addr:
+        rem = PHONE_PATTERN.sub(" ", payload.text)
+        rem = LABELED_PHONE_PATTERN.sub(" ", rem)
+        rem = re.sub(
+            r"\b(?:sđt|sdt|số\s+điện\s+thoại|so\s+dien\s+thoai|điện\s+thoại|dien\s+thoai|phone(?:\s+number)?|tel|mobile|my|is|là|la|của\s+mình|của\s+em|confirm|xác\s+nhận|xac\s+nhan|địa\s+chỉ|dia\s+chi|address|and|và|va)\b\s*[:\-]?",
+            " ",
+            rem,
+            flags=re.IGNORECASE,
+        )
+        rem = re.sub(r"\s+", " ", rem).strip(" ,;:-.")
+        if len(rem) >= 4 and "?" not in rem and "？" not in rem:
+            follow_addr = rem
+
+    maybe_standalone_addr = (
+        not follow_phone
+        and not follow_addr
+        and looks_like_standalone_address(payload.text)
+    )
+    if not (follow_phone or follow_addr or maybe_standalone_addr):
+        return
+
+    async with rt.order_lock:
+        clean_handle = payload.sender.strip() or "@viewer"
+        pending_list = await find_viewer_pending_orders(
+            rt, clean_handle, include_confirmed_missing_shipping=True
+        )
+        if not pending_list:
+            return
+
+        if maybe_standalone_addr and not follow_addr:
+            follow_addr = payload.text.strip(" ,;:-.")
+
+        target_ord = apply_shipping_update_to_order(
+            rt, pending_list[0], follow_phone, follow_addr, result.comment_id
+        )
+        if rt.facade is not None:
+            try:
+                await rt.facade.orders.upsert_order(rt.tenant_ctx, target_ord)
+            except DatabaseError as exc:
+                logger.warning(
+                    "Failed to persist follow-up shipping update for %s: %s",
+                    target_ord.order_id,
+                    exc,
+                )
+
+        if target_ord.status == "confirmed":
+            saved_p = extract_phone_number(target_ord.shipping_address or "")
+            saved_a = re.sub(
+                r"\s*\(Phone:[^)]*\)\s*$", "", target_ord.shipping_address or ""
+            ).strip()
+            if saved_p and saved_a and not saved_a.lower().startswith("pending"):
+                await save_customer_default_shipping(
+                    rt,
+                    customer_id=target_ord.customer_id or to_safe_id(f"cust-{clean_handle.lstrip('@').lower()}"),
+                    handle=clean_handle,
+                    display_name=target_ord.customer_name,
+                    phone=saved_p,
+                    address=saved_a,
+                )
+
+        is_vi = is_vietnamese_text(payload.text) or is_vietnamese_text(target_ord.notes or "")
+        items_desc = ", ".join(f"{it.quantity}x {it.product_name}" for it in target_ord.items)
+        if is_vi:
+            status_note = (
+                "Đã xác nhận thông tin giao hàng COD."
+                if target_ord.status == "confirmed"
+                else (
+                    "Vui lòng bổ sung SĐT (VD: o912 345 678 để tránh YouTube ẩn tin)."
+                    if "(Phone: pending)" in (target_ord.shipping_address or "")
+                    else "Vui lòng bổ sung địa chỉ nhận hàng."
+                )
+            )
+            confirm_text = (
+                f"Đã cập nhật đơn #{target_ord.order_id} ({items_desc}, tổng ${target_ord.total_amount:.2f}). {status_note}"
+            )
+        else:
+            status_note = (
+                "Confirmed COD with shipping details."
+                if target_ord.status == "confirmed"
+                else (
+                    "Please reply with phone (e.g. o912 345 678 to avoid YouTube filter)."
+                    if "(Phone: pending)" in (target_ord.shipping_address or "")
+                    else "Please reply with your shipping address."
+                )
+            )
+            confirm_text = (
+                f"Updated Order #{target_ord.order_id} ({items_desc}, total ${target_ord.total_amount:.2f}). {status_note}"
+            )
+
+        result.auto_order = target_ord.model_dump(mode="json")
+        result.intent = "consequential_action"
+        result.action_lane = "auto_answer"
+        result.incident_logged = False
+        result.lead_score = 98
+        result.lead_label = "hot"
+        result.needs_human_review = False
+        result.reason = None
+        result.answer_draft = make_live_reply(confirm_text, intent="consequential_action")
+
+
+async def update_order_status(
+    rt: AppRuntime,
+    order_id: str,
+    payload: OrderUpdateStatusRequest,
+) -> dict[str, Any]:
+    safe_order_id = to_safe_id(order_id)
+    facade = rt.facade
+    async with rt.order_lock:
+        target_order: OrderDocument | None = None
+        if facade is not None:
+            try:
+                target_order = await facade.orders.get_by_id(rt.tenant_ctx, safe_order_id)
+            except DatabaseError:
+                target_order = None
+        if target_order is None:
+            target_order = next((o for o in rt.live_orders if o.order_id == safe_order_id), None)
+        if target_order is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "order_not_found", "message": f"Order {safe_order_id} not found."},
+            )
+
+        previous_status = target_order.status
+        target_order.status = payload.status
+        if payload.payment_status is not None:
+            target_order.payment_status = payload.payment_status
+        elif payload.status == "confirmed" and target_order.payment_status == "unpaid":
+            target_order.payment_status = "cod"
+        elif payload.status == "cancelled" and target_order.payment_status == "unpaid":
+            target_order.payment_status = "unpaid"
+
+        if payload.shipping_address is not None:
+            target_order.shipping_address = payload.shipping_address[:500]
+        if payload.notes is not None:
+            target_order.notes = payload.notes[:1000]
+
+        if previous_status != "cancelled" and payload.status == "cancelled":
+            for item in target_order.items:
+                await _adjust_stock_safe(
+                    rt,
+                    product_id=item.product_id,
+                    delta_on_hand=item.quantity,
+                    movement_type="cancel_return",
+                    order_id=safe_order_id,
+                    session_id=target_order.session_id,
+                    reason="Order cancelled by operator",
+                )
+
+        if facade is not None:
+            try:
+                target_order = await facade.orders.upsert_order(rt.tenant_ctx, target_order)
+            except DatabaseError as exc:
+                logger.warning("Failed to persist status update for order %s: %s", safe_order_id, exc)
+
+        order_dump = rt.sync_live_order(target_order, refresh_comments=True)
+        return {"updated": True, "order": order_dump}
+
+
+async def public_order_summary(
+    rt: AppRuntime,
+    order_doc: OrderDocument,
+    *,
+    reveal_sensitive: bool = False,
+) -> dict[str, Any]:
+    dataset = load_synthetic_data()
+    default_stock_by_id = {p.id: p.stock_quantity for p in dataset.products}
+    needs_shipping = order_needs_shipping_info(order_doc)
+    is_locked = is_order_locked_for_confirm(order_doc)
+    enriched_items: list[dict[str, Any]] = []
+    for it in order_doc.items:
+        item_dict = it.model_dump(mode="json")
+        avail_extra = await rt.get_live_stock(
+            it.product_id, default_stock_by_id.get(it.product_id, 20)
+        )
+        item_dict["available_extra_stock"] = avail_extra
+        item_dict["max_quantity"] = max(it.quantity, min(20, avail_extra + it.quantity))
+        enriched_items.append(item_dict)
+
+    if reveal_sensitive:
+        shipping_display = (
+            order_doc.shipping_address
+            if not needs_shipping
+            else "Pending customer phone & shipping address"
+        )
+    elif is_locked and not needs_shipping:
+        shipping_display = mask_shipping_info(order_doc.shipping_address or "")
+    else:
+        shipping_display = "Pending customer phone & shipping address"
+
+    return {
+        "order_id": order_doc.order_id,
+        "customer_name": (
+            order_doc.customer_name
+            if reveal_sensitive
+            else mask_handle(order_doc.customer_handle or order_doc.customer_name)
+        ),
+        "customer_handle": (
+            order_doc.customer_handle
+            if reveal_sensitive
+            else mask_handle(order_doc.customer_handle)
+        ),
+        "status": order_doc.status,
+        "payment_status": order_doc.payment_status,
+        "is_locked": is_locked,
+        "requires_google_signin": bool(os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()),
+        "items": enriched_items,
+        "subtotal": order_doc.subtotal,
+        "shipping_fee": order_doc.shipping_fee,
+        "total_amount": order_doc.total_amount,
+        "currency": order_doc.currency,
+        "needs_shipping_info": needs_shipping,
+        "shipping_address": shipping_display,
+    }
+
+
+async def lookup_order_for_confirmation(
+    rt: AppRuntime,
+    *,
+    order_id: str | None = None,
+    customer_handle: str | None = None,
+) -> OrderDocument | None:
+    facade = rt.facade
+    cleaned_oid = (order_id or "").strip().lstrip("#").strip()
+    if cleaned_oid:
+        oid_upper = to_safe_id(cleaned_oid.upper())
+        if facade is not None:
+            try:
+                found = await facade.orders.get_by_id(rt.tenant_ctx, oid_upper)
+                if found is not None:
+                    return found
+            except DatabaseError:
+                pass
+            try:
+                all_orders = await facade.orders.list_orders(rt.tenant_ctx, limit=500)
+                for o in all_orders:
+                    if o.order_id.casefold() == cleaned_oid.casefold():
+                        return o
+            except DatabaseError:
+                pass
+        for o in rt.live_orders:
+            if o.order_id.casefold() == cleaned_oid.casefold():
+                return o
+
+    cleaned_handle = (customer_handle or "").strip()
+    if cleaned_handle:
+        norm_no_at = cleaned_handle.lstrip("@").casefold()
+
+        def _handle_matches(o: OrderDocument) -> bool:
+            return (
+                o.customer_handle.lstrip("@").casefold() == norm_no_at
+                or o.customer_name.lstrip("@").casefold() == norm_no_at
+            )
+
+        def _is_open_for_confirm(o: OrderDocument) -> bool:
+            return o.status == "pending" or (
+                o.status == "confirmed" and order_needs_shipping_info(o)
+            )
+
+        candidates: list[OrderDocument] = []
+        seen_ids: set[str] = set()
+        if facade is not None:
+            try:
+                db_orders = await facade.orders.list_orders(rt.tenant_ctx, limit=500)
+                for o in db_orders:
+                    if _handle_matches(o) and o.order_id not in seen_ids:
+                        candidates.append(o)
+                        seen_ids.add(o.order_id)
+            except DatabaseError:
+                pass
+        for o in rt.live_orders:
+            if _handle_matches(o) and o.order_id not in seen_ids:
+                candidates.append(o)
+                seen_ids.add(o.order_id)
+
+        open_candidates = [o for o in candidates if _is_open_for_confirm(o)]
+        if open_candidates:
+            return open_candidates[0]
+        active_candidates = [o for o in candidates if o.status != "cancelled"]
+        if active_candidates:
+            return active_candidates[0]
+    return None
+
+
+async def confirm_order_from_form(
+    rt: AppRuntime,
+    payload: OrderConfirmFormRequest,
+    *,
+    default_source: Literal["web_form", "google_form"],
+) -> dict[str, Any]:
+    if not (payload.order_id or "").strip() and not (payload.customer_handle or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "missing_order_identifier",
+                "message": "Please provide an Order ID (e.g. ORD-LIVE-0009) or your YouTube @handle.",
+            },
+        )
+
+    norm_phone = normalize_phone_digits(payload.phone)
+    digit_only_phone = re.sub(r"\D+", "", norm_phone)
+    if len(digit_only_phone) < 8 or len(digit_only_phone) > 15:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_phone",
+                "message": "Please enter a valid phone number (8-15 digits).",
+            },
+        )
+
+    clean_addr = re.sub(r"\s+", " ", payload.shipping_address).strip(" ,;:-.")
+    if len(clean_addr) < 4:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_address",
+                "message": "Please enter a complete shipping address.",
+            },
+        )
+
+    source_label = payload.source or default_source
+    facade = rt.facade
+    async with rt.order_lock:
+        target_order = await lookup_order_for_confirmation(
+            rt, order_id=payload.order_id, customer_handle=payload.customer_handle
+        )
+        if target_order is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "order_not_found",
+                    "message": "No matching livestream order found. Please check your Order ID or YouTube @handle.",
+                },
+            )
+        if target_order.status == "cancelled":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "order_cancelled",
+                    "message": f"Đơn hàng #{target_order.order_id} đã bị hủy và không thể xác nhận.",
+                },
+            )
+        if is_order_locked_for_confirm(target_order):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "order_already_confirmed",
+                    "message": f"Đơn hàng #{target_order.order_id} đã được xác nhận và khóa, không thể chỉnh sửa hoặc gửi lại.",
+                },
+            )
+
+        google_client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+        if google_client_id and source_label == "web_form":
+            if not payload.google_id_token:
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "code": "google_signin_required",
+                        "message": "Vui lòng đăng nhập đúng tài khoản Google đã đặt hàng để xác nhận đơn.",
+                    },
+                )
+            verified_email = await asyncio.to_thread(
+                verify_google_id_token_sync, payload.google_id_token, google_client_id
+            )
+        else:
+            raw_email = (payload.customer_email or "").strip().lower()
+            if not raw_email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", raw_email):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "buyer_email_required",
+                        "message": "Vui lòng nhập đúng địa chỉ email tài khoản đã đặt hàng (VD: ten_kenh@gmail.com).",
+                    },
+                )
+            verified_email = raw_email
+
+        stored_email: str | None = None
+        if facade is not None:
+            try:
+                cust_doc = await facade.customers.get_by_id(rt.tenant_ctx, target_order.customer_id)
+                if cust_doc and cust_doc.notes:
+                    em_match = re.search(r"\[buyer_email:([^\]]+)\]", cust_doc.notes)
+                    if em_match:
+                        stored_email = em_match.group(1).strip().lower()
+            except DatabaseError:
+                pass
+
+        if stored_email:
+            email_authorized = verified_email == stored_email
+        else:
+            email_local = verified_email.split("@", 1)[0]
+            norm_email_local = normalize_account_key(email_local)
+            expected_keys = {
+                k
+                for k in (
+                    normalize_account_key(target_order.customer_handle),
+                    normalize_account_key(target_order.customer_name),
+                )
+                if k
+            }
+            email_authorized = bool(norm_email_local and norm_email_local in expected_keys)
+
+        if not email_authorized:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "unauthorized_buyer_account",
+                    "message": "Email không khớp với tài khoản đã đặt đơn hàng này. Chỉ đúng tài khoản đặt hàng mới được xác nhận!",
+                },
+            )
+
+        requested_qty_map: dict[str, int] = {}
+        if payload.item_quantities:
+            for pid, raw_q in payload.item_quantities.items():
+                q_int = int(raw_q)
+                if q_int < 1 or q_int > 20:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "code": "invalid_quantity",
+                            "message": "Số lượng mỗi sản phẩm phải từ 1 đến 20.",
+                        },
+                    )
+                requested_qty_map[str(pid).strip()] = q_int
+        elif payload.quantity is not None and len(target_order.items) == 1:
+            requested_qty_map[target_order.items[0].product_id] = int(payload.quantity)
+
+        if requested_qty_map:
+            dataset = load_synthetic_data()
+            default_stock_by_id = {p.id: p.stock_quantity for p in dataset.products}
+            planned_deltas: list[tuple[OrderItemSnapshot, int, int]] = []
+            for it in target_order.items:
+                if it.product_id in requested_qty_map:
+                    new_qty = requested_qty_map[it.product_id]
+                    delta = new_qty - it.quantity
+                    if delta > 0:
+                        avail = await rt.get_live_stock(
+                            it.product_id, default_stock_by_id.get(it.product_id, 20)
+                        )
+                        if delta > avail:
+                            max_allowed = avail + it.quantity
+                            raise HTTPException(
+                                status_code=409,
+                                detail={
+                                    "code": "insufficient_stock",
+                                    "message": f"Số lượng {it.product_name} vượt quá tồn kho (tối đa đặt được {max_allowed} sản phẩm).",
+                                },
+                            )
+                    planned_deltas.append((it, new_qty, delta))
+
+            if planned_deltas:
+                for it, new_qty, delta in planned_deltas:
+                    it.quantity = new_qty
+                    it.line_total = round(float(it.unit_price) * new_qty, 2)
+                    if delta != 0:
+                        await _adjust_stock_safe(
+                            rt,
+                            product_id=it.product_id,
+                            delta_on_hand=-delta,
+                            movement_type="form_qty_adjust",
+                            order_id=target_order.order_id,
+                            session_id=target_order.session_id,
+                            reason="Quantity updated via confirmation form",
+                        )
+                new_subtotal = round(sum(float(it.line_total) for it in target_order.items), 2)
+                new_shipping_fee = calculate_shipping_fee(new_subtotal)
+                target_order.subtotal = new_subtotal
+                target_order.shipping_fee = new_shipping_fee
+                target_order.total_amount = round(
+                    new_subtotal + new_shipping_fee - float(target_order.discount_amount or 0.0),
+                    2,
+                )
+
+        target_order.shipping_address = f"{clean_addr} (Phone: {norm_phone})"[:500]
+        target_order.status = "confirmed"
+        if target_order.payment_status == "unpaid":
+            target_order.payment_status = "cod"
+        if payload.customer_name and payload.customer_name.strip():
+            target_order.customer_name = payload.customer_name.strip()[:256]
+
+        note_parts = [f"[confirmed_via:{source_label}]", f"[buyer_email:{verified_email}]"]
+        if payload.note and payload.note.strip():
+            note_parts.append(f"Customer note: {payload.note.strip()}")
+        if target_order.notes:
+            note_parts.append(target_order.notes)
+        target_order.notes = " ".join(note_parts).strip()[:1000]
+
+        if facade is not None:
+            try:
+                target_order = await facade.orders.upsert_order(rt.tenant_ctx, target_order)
+            except DatabaseError as exc:
+                logger.warning(
+                    "Failed to persist form confirmation for order %s: %s",
+                    target_order.order_id,
+                    exc,
+                )
+            await save_customer_default_shipping(
+                rt,
+                customer_id=target_order.customer_id or to_safe_id(f"cust-{target_order.customer_handle.lstrip('@').lower()}"),
+                handle=target_order.customer_handle,
+                display_name=target_order.customer_name,
+                phone=norm_phone,
+                address=clean_addr,
+                email=verified_email,
+                extra_tags=("livestream_buyer", "verified_buyer"),
+            )
+
+        rt.sync_live_order(target_order, refresh_comments=True)
+        return {
+            "confirmed": True,
+            "source": source_label,
+            "order": await public_order_summary(rt, target_order, reveal_sensitive=True),
+        }
+
+
+async def expire_stale_pending_orders(
+    rt: AppRuntime,
+    *,
+    max_age_minutes: float | None = None,
+) -> list[dict[str, Any]]:
+    """Auto-cancel unconfirmed pending orders past cutoff and restore reserved inventory."""
+    cutoff_minutes = (
+        float(max_age_minutes)
+        if max_age_minutes is not None
+        else float(ORDER_PENDING_EXPIRY_MINUTES)
+    )
+    facade = rt.facade
+    now = utc_now()
+    expired_orders: list[dict[str, Any]] = []
+
+    async with rt.order_lock:
+        candidates: list[OrderDocument] = []
+        seen_ids: set[str] = set()
+        if facade is not None:
+            try:
+                db_pending = await facade.orders.list_orders(
+                    rt.tenant_ctx, status="pending", limit=500
+                )
+                for o in db_pending:
+                    if o.order_id not in seen_ids:
+                        candidates.append(o)
+                        seen_ids.add(o.order_id)
+            except DatabaseError:
+                pass
+        for o in rt.live_orders:
+            if o.status == "pending" and o.order_id not in seen_ids:
+                candidates.append(o)
+                seen_ids.add(o.order_id)
+
+        for ord_doc in candidates:
+            if not order_needs_shipping_info(ord_doc):
+                continue
+            created = ord_doc.created_at
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if (now - created).total_seconds() < cutoff_minutes * 60.0:
+                continue
+
+            ord_doc.status = "cancelled"
+            ord_doc.payment_status = "unpaid"
+            exp_tag = f"[auto_expired_pending:{int(cutoff_minutes)}m]"
+            if exp_tag not in (ord_doc.notes or ""):
+                ord_doc.notes = f"{exp_tag} {ord_doc.notes or ''}".strip()[:1000]
+
+            for item in ord_doc.items:
+                await _adjust_stock_safe(
+                    rt,
+                    product_id=item.product_id,
+                    delta_on_hand=item.quantity,
+                    movement_type="expiry_return",
+                    order_id=ord_doc.order_id,
+                    session_id=ord_doc.session_id,
+                    reason="Auto-expired unconfirmed pending order",
+                )
+
+            if facade is not None:
+                try:
+                    ord_doc = await facade.orders.upsert_order(rt.tenant_ctx, ord_doc)
+                except DatabaseError as exc:
+                    logger.warning(
+                        "Failed to persist auto-expired order %s: %s",
+                        ord_doc.order_id,
+                        exc,
+                    )
+            ord_dump = rt.sync_live_order(ord_doc, refresh_comments=True)
+            if ord_dump is not None:
+                expired_orders.append(ord_dump)
+
+    return expired_orders

@@ -164,6 +164,7 @@ async def seed_demo_store_data(
     for product in dataset.products:
         sku = f"SKU-{product.id.replace('SYN-', '')}"
         has_color_variant = "color" in product.attributes
+        default_cost = round(float(product.price) * 0.58, 2)
         prod_doc = ProductDocument(
             store_id=store_id,
             product_id=product.id,
@@ -172,6 +173,7 @@ async def seed_demo_store_data(
             category=product.category,
             subcategory=f"{product.category}-livestream",
             price=product.price,
+            cost_price=default_cost,
             currency="USD",
             short_description=product.description,
             key_benefits=[f"Featured in {product.category} livestream flash sale"],
@@ -183,6 +185,10 @@ async def seed_demo_store_data(
         existing_prod = await facade.products.get_by_id(tenant_ctx, product.id)
         if existing_prod is None:
             await facade.products.create_in_tenant(tenant_ctx, prod_doc)
+        elif existing_prod.cost_price <= 0.0:
+            await facade.products.update_by_id(
+                tenant_ctx, product.id, {"cost_price": default_cost}
+            )
         seeded_product_docs.append(prod_doc)
         counts["products"] += 1
 
@@ -198,6 +204,10 @@ async def seed_demo_store_data(
                     product_id=product.id,
                     quantity_on_hand=product.stock_quantity,
                     quantity_reserved=0,
+                    opening_quantity=product.stock_quantity,
+                    sold_quantity=0,
+                    returned_quantity=0,
+                    movements=[],
                     in_stock=product.stock_quantity > 0,
                     stock_note="Seeded from synthetic catalog",
                 ),
