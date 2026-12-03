@@ -7,6 +7,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi.responses import Response
 
 from backend.database import DatabaseError, OrderStatus
 from backend.order_service import (
@@ -16,6 +17,7 @@ from backend.order_service import (
     public_order_summary,
     update_order_status,
 )
+from backend.qr_generator import render_qr_svg
 from backend.schemas import (
     ORDER_PENDING_EXPIRY_MINUTES,
     FormUrlSettingsRequest,
@@ -146,6 +148,41 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
             "sample_confirm_url": rt.build_order_confirm_url("ORD-LIVE-0001"),
         }
 
+    def _verify_webhook_secret(env_var: str, provided_secret: str | None, header_label: str) -> None:
+        expected_secret = os.getenv(env_var, "").strip()
+        if expected_secret:
+            provided = (provided_secret or "").strip()
+            if not provided or not hmac.compare_digest(provided, expected_secret):
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "code": "invalid_webhook_secret",
+                        "message": f"Invalid or missing {header_label} header.",
+                    },
+                )
+
+    @router.get("/api/orders/qr.svg")
+    async def get_confirm_qr_svg(
+        order_id: str | None = Query(default=None),
+    ) -> Response:
+        """Render a crisp offline SVG QR code pointing to the public /confirm URL (for OBS & TV viewers)."""
+        if order_id and order_id.strip():
+            target_url = rt.build_order_confirm_url(order_id.strip())
+        else:
+            custom_gf = rt.form_settings.get("google_form_url", "").strip()
+            if custom_gf:
+                target_url = custom_gf
+            else:
+                base = (
+                    rt.form_settings.get("public_base_url", "http://127.0.0.1:8000")
+                    .strip()
+                    .rstrip("/")
+                    or "http://127.0.0.1:8000"
+                )
+                target_url = base if "/confirm" in base else f"{base}/confirm"
+        svg = render_qr_svg(target_url, box_size=8, quiet_zone=3)
+        return Response(content=svg, media_type="image/svg+xml")
+
     @router.post("/api/orders/confirm")
     async def confirm_order_via_web_form(
         payload: OrderConfirmFormRequest,
@@ -157,17 +194,18 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
         payload: OrderConfirmFormRequest,
         x_webhook_secret: str | None = Header(default=None, alias="X-Webhook-Secret"),
     ) -> dict[str, Any]:
-        expected_secret = os.getenv("GOOGLE_FORM_WEBHOOK_SECRET", "").strip()
-        if expected_secret:
-            provided = (x_webhook_secret or "").strip()
-            if not provided or not hmac.compare_digest(provided, expected_secret):
-                raise HTTPException(
-                    status_code=401,
-                    detail={
-                        "code": "invalid_webhook_secret",
-                        "message": "Invalid or missing X-Webhook-Secret header.",
-                    },
-                )
+        _verify_webhook_secret("GOOGLE_FORM_WEBHOOK_SECRET", x_webhook_secret, "X-Webhook-Secret")
         return await confirm_order_from_form(rt, payload, default_source="google_form")
+
+    @router.post("/api/webhooks/zalo/confirm-order")
+    async def confirm_order_via_zalo_miniapp_webhook(
+        payload: OrderConfirmFormRequest,
+        x_zalo_webhook_secret: str | None = Header(default=None, alias="X-Zalo-Webhook-Secret"),
+    ) -> dict[str, Any]:
+        """Tier 3 Vietnam Market Webhook: receive 1-tap verified phone from Zalo Mini App getPhoneNumber."""
+        _verify_webhook_secret(
+            "ZALO_WEBHOOK_SECRET", x_zalo_webhook_secret, "X-Zalo-Webhook-Secret"
+        )
+        return await confirm_order_from_form(rt, payload, default_source="zalo_miniapp")
 
     return router

@@ -622,10 +622,12 @@ def _format_order_reply_text(
         return f"Merged into Order #{order_doc.order_id}! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
 
     if was_returning_auto_confirmed:
+        saved_digits = re.sub(r"\D+", "", extract_phone_number(order_doc.shipping_address or "") or "")
+        phone_hint = f"***{saved_digits[-3:]}" if len(saved_digits) >= 3 else "đã lưu"
         return (
-            f"Đã tự động chốt thẳng đơn COD #{order_doc.order_id} ({short_items_desc}, tổng ${order_doc.total_amount:.2f}{freeship_tag}) theo SĐT & địa chỉ đã lưu của bạn!"
+            f"Đã chốt thẳng đơn COD #{order_doc.order_id} ({short_items_desc}, ${order_doc.total_amount:.2f}{freeship_tag}) theo SĐT {phone_hint} & địa chỉ cũ!"
             if is_vi
-            else f"Auto-confirmed COD Order #{order_doc.order_id}! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}) using your saved phone & address!"
+            else f"Auto-confirmed COD Order #{order_doc.order_id}! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}) via saved phone ({phone_hint}) & address!"
         )
 
     if is_vi:
@@ -1120,7 +1122,7 @@ async def confirm_order_from_form(
     rt: AppRuntime,
     payload: OrderConfirmFormRequest,
     *,
-    default_source: Literal["web_form", "google_form"],
+    default_source: Literal["web_form", "google_form", "zalo_miniapp"],
 ) -> dict[str, Any]:
     if not (payload.order_id or "").strip() and not (payload.customer_handle or "").strip():
         raise HTTPException(

@@ -170,4 +170,4 @@ class OrderConfirmFormRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     quantity: int | None = Field(default=None, ge=1, le=20)
     item_quantities: dict[str, int] | None = None
-    source: Literal["web_form", "google_form"] | None = None
+    source: Literal["web_form", "google_form", "zalo_miniapp"] | None = None

@@ -1316,6 +1316,39 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(ret2["auto_order"]["status"], "confirmed")
             self.assertEqual(ret2["auto_order"]["payment_status"], "cod")
             self.assertIn("88 Dong Khoi, Q1, HCM (Phone: 0912345678)", ret2["auto_order"]["shipping_address"])
+            self.assertIn("***678", ret2["answer_draft"]["answer"])
+
+            # 5b. Tier 2 OBS QR SVG + Overlay & Tier 3 Zalo Mini App webhook
+            qr_svg_res = client.get("/api/orders/qr.svg")
+            self.assertEqual(qr_svg_res.status_code, 200)
+            self.assertIn("<svg", qr_svg_res.text)
+            obs_qr_res = client.get("/obs-qr")
+            self.assertEqual(obs_qr_res.status_code, 200)
+            self.assertIn("QUÉT QR XÁC NHẬN ĐƠN COD", obs_qr_res.text)
+
+            zalo_ord = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "zalo-ord-1",
+                    "sender": "@ZaloBuyer",
+                    "text": "mua 1 cốc sứ",
+                    "authorType": "viewer",
+                    "timestamp": 1791569227000,
+                },
+            ).json()
+            zalo_ord_id = zalo_ord["auto_order"]["order_id"]
+            zalo_confirm = client.post(
+                "/api/webhooks/zalo/confirm-order",
+                json={
+                    "order_id": zalo_ord_id,
+                    "customer_email": "zalobuyer@gmail.com",
+                    "phone": "0987654321",
+                    "shipping_address": "12 Le Loi, Q1, HCM",
+                },
+            )
+            self.assertEqual(zalo_confirm.status_code, 200)
+            self.assertEqual(zalo_confirm.json()["source"], "zalo_miniapp")
+            self.assertEqual(zalo_confirm.json()["order"]["status"], "confirmed")
 
             # 6. Auto-Expiry of stale pending order restores inventory
             prods_before_exp = {

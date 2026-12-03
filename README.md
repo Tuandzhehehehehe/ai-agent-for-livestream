@@ -67,11 +67,22 @@ flowchart TD
 - **Luồng 2 — Định tuyến ngoại lệ theo chính sách (`policy_deflection`)**: Với các bình luận nhạy cảm như **yêu cầu hoàn tiền**, **khiếu nại**, **mặc cả giảm giá**, **đặt quá số lượng cho phép**, hoặc **câu hỏi ngoài catalog**, AI phản hồi lịch sự theo kịch bản định tuyến (VD: hướng dẫn nhắn mã đơn qua Hotline/Zalo CSKH `SUPPORT_HOTLINE_ZALO` hoặc nêu rõ giá niêm yết & Freeship), đồng thời tự động ghi nhận vào danh sách **Sự cố / Khiếu nại (`incidents`)** trong báo cáo phiên live để chủ shop hậu kiểm.
 - **Luồng 3 — Chặn im lặng (`silent_drop`)**: Spam link, từ ngữ thô tục, tấn công `prompt_injection`, bình luận chủ kênh/echo và câu khen ngợi thuần túy (*"đèn bàn đẹp quá"*, *"quạt nhìn xịn ghê"*) bị bỏ qua im lặng — tuyệt đối không trả lời ra khung chat và chỉ tăng bộ đếm thống kê an toàn.
 
-### 2. Khép kín tự động hóa luồng đơn hàng (Closed-Loop Auto-Order)
-- **Tự động chốt thẳng cho khách quay lại (Returning Customer Auto-Confirm)**: Lưu `default_phone`, `default_shipping_address`, `default_email` vào hồ sơ khách hàng (`customers`) sau lần xác nhận đầu tiên qua `/confirm` hoặc đối chiếu lại đơn đã xác thực trước đó. Từ lần mua tiếp theo chỉ cần 1 bình luận `"chốt 1 đèn bàn"` là tự động lên **1 đơn mới riêng biệt** ở trạng thái `confirmed / cod`.
-- **Tự động dồn đơn kiểu TPos (Order Merging)**: Nếu cùng 1 `@handle` chốt thêm sản phẩm trong cùng phiên live (`session_id`) khi đơn trước còn mở trong cửa sổ phiên live (`ORDER_MERGE_WINDOW_HOURS = 4` giờ, chưa giao và chưa bị khóa bởi form `/confirm`), hệ thống tự động gộp vào 1 đơn chung, trừ đúng phần tồn kho phát sinh và tự tính lại Freeship (`>= $30.00`).
-- **Tự động hủy đơn treo quá hạn (Auto-Expiry)**: Tác vụ nền tự động (mặc định 20 phút, cấu hình qua `ORDER_PENDING_EXPIRY_MINUTES` hoặc kích hoạt qua `POST /api/orders/expire-pending`) tự hủy các đơn `pending` chưa xác nhận SĐT/địa chỉ và tự hoàn tồn kho về lại cho khách khác.
-- **Form xác nhận khóa cố định & Google Form Webhook**: Hỗ trợ trang `/confirm/{order_id}` (khuyến nghị mở ra ngoài qua Cloudflare Tunnel `cloudflared`) hoặc Webhook `POST /api/webhooks/google-form/confirm-order` kèm mã `docs/google_form_apps_script.gs`.
+### 2. Khép kín tự động hóa luồng đơn hàng & Kiến trúc 4 tầng thu thập thông tin khách hàng
+Để giải quyết triệt để bài toán *"khách ngại gõ nhiều ô thông tin"*, hệ thống kết hợp **4 tầng tự động hóa truy xuất thông tin khách hàng**:
+
+1. **Tầng 1 — Khách cũ: Tự động hóa 100% ("1 comment là xong đơn")**:
+   - Lưu `default_phone`, `default_shipping_address`, `default_email` vào hồ sơ khách hàng (`customers`) ngay sau lần xác nhận đầu tiên qua `/confirm`, đối thoại chat hoặc webhook.
+   - Từ lần mua thứ 2 trở đi (trong cùng buổi live hoặc các buổi live sau), khách chỉ cần bình luận `"chốt 1 đèn bàn"` → hệ thống tự tra DB, tạo đơn mới riêng biệt ở trạng thái `confirmed / cod` và báo rõ *"Đã chốt thẳng đơn COD #ORD-LIVE-xxxx ... theo SĐT \*\*\*678 & địa chỉ cũ!"*.
+2. **Tầng 2 — Khách mới: Giảm thao tác xuống 1–2 chạm**:
+   - **Autofill trình duyệt & `localStorage` trên `/confirm`**: [order_confirm_form.html](backend/order_confirm_form.html) chuẩn hóa `autocomplete="email"`, `autocomplete="name"`, `autocomplete="tel"`, `autocomplete="street-address"` và lưu `localStorage` (`ls_confirm_buyer_profile_v1`) để tự điền chỉ bằng 1 chạm trên Chrome/Safari di động.
+   - **QR Code cố định gắn OBS Overlay (`GET /obs-qr` & `GET /api/orders/qr.svg`)**: Bộ sinh mã QR SVG offline ([qr_generator.py](backend/qr_generator.py)) hiển thị ngay trên Dashboard và trang `/obs-qr` để ghim lên góc màn hình Live, giúp người xem trên TV/PC quét điện thoại xác nhận tức thì.
+   - **Tự động dồn đơn kiểu TPos (Order Merging)**: Nếu cùng `@handle` chốt thêm sản phẩm trong cùng phiên live (`ORDER_MERGE_WINDOW_HOURS = 4` giờ, chưa khóa form/chưa giao), hệ thống gộp vào 1 đơn chung, trừ đúng tồn kho phát sinh và tự tính lại Freeship (`>= $30.00`).
+   - **Tự động hủy đơn treo quá hạn (Auto-Expiry)**: Tác vụ nền (mặc định 20 phút, `ORDER_PENDING_EXPIRY_MINUTES` hoặc `POST /api/orders/expire-pending`) tự hủy đơn `pending` chưa điền SĐT/địa chỉ và hoàn tồn kho về kho.
+3. **Tầng 3 — Tối ưu thị trường Việt Nam: Zalo OA / Zalo Mini App & Google Form Webhook**:
+   - Hỗ trợ sẵn endpoint `POST /api/webhooks/zalo/confirm-order` (`source="zalo_miniapp"`, bảo vệ bằng `X-Zalo-Webhook-Secret`) để nhận SĐT xác thực 1 chạm từ API `getPhoneNumber` của Zalo Mini App và tự động chốt COD vào hệ thống.
+   - Hỗ trợ Webhook `POST /api/webhooks/google-form/confirm-order` + mã `docs/google_form_apps_script.gs` cho Google Form thật (`forms.gle/...`).
+4. **Tầng 4 — Hướng mở rộng đa nền tảng (Multi-Platform Adapter)**:
+   - Kiến trúc tách rời Tầng 2 (`backend/routes/`) và Tầng 3 (`backend/order_service.py`) sẵn sàng mở rộng kết nối **YouTube Shopping** (Shopify/Shopee), **Facebook Graph API** (tự nhắn Messenger khi khách comment) và **TikTok Shop API** trên cùng lõi AI Agent & MongoDB Multi-Tenant.
 
 ### 3. Hệ thống Báo cáo chuẩn TPos (5 Phân hệ — `/dashboard` tab Báo cáo TPos)
 1. **Doanh thu & Kết quả kinh doanh**: 6 thẻ KPI (`GMV`, `Net Revenue`, `Tổng đơn & tỷ lệ chốt COD`, `AOV`, `Phí ship & Giảm giá`, `Lợi nhuận gộp ước tính` theo `cost_price`) + Biểu đồ kết hợp Cột + Đường (SVG) theo giờ/ngày với bộ lọc toàn cục theo ngày và phiên live.
@@ -109,6 +120,7 @@ backend/
   order_service.py        # Closed-loop order lifecycle, merging, /confirm, returning buyers, expiry
   reporting_service.py    # TPos 5-module reporting aggregation & CRM Bom-hang risk scoring
   reporting_exports.py    # UTF-8 BOM CSV exporters & A4 printable HTML/PDF renderer
+  qr_generator.py         # Zero-dependency pure-Python ISO 18004 QR Code SVG generator (/api/orders/qr.svg)
   routes/                 # FastAPI routers: comments.py, orders.py, reports.py, store_and_agent.py
   chat_safety.py          # Viewer rate limiter & content moderation
   local_model.py          # Local TF-IDF + LogisticRegression bilingual intent classifier
@@ -173,7 +185,8 @@ Khi khởi động, `backend.main` tự động kết nối MongoDB/Redis, khở
 python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
-- Mở **`http://127.0.0.1:8000/dashboard`** để theo dõi bình luận/đơn hàng thời gian thực và xem tab **Báo cáo chuẩn TPos (5 Phân hệ)**.
+- Mở **`http://127.0.0.1:8000/dashboard`** để theo dõi bình luận/đơn hàng thời gian thực, xem tab **Báo cáo chuẩn TPos (5 Phân hệ)** và lấy mã QR.
+- Mở **`http://127.0.0.1:8000/obs-qr`** làm **OBS Browser Source** để ghim mã QR xác nhận đơn cố định trên góc màn hình Livestream.
 - Để khách hàng ngoài mạng truy cập được link form `/confirm/{order_id}`, chạy **Cloudflare Quick Tunnel** (`cloudflared tunnel --url http://127.0.0.1:8000`) và cập nhật URL công khai vào ô **Form URL Settings** trên Dashboard (hoặc `POST /api/settings/form-url`).
 - (Tùy chọn) Chạy thêm ứng dụng Next.js tại thư mục `frontend/`:
   ```powershell

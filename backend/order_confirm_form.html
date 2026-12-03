@@ -428,7 +428,7 @@
     </div>
 
     <!-- Customer editable fields: ONLY visible while order is open (not locked) -->
-    <form id="confirmForm" class="hidden">
+    <form id="confirmForm" class="hidden" autocomplete="on">
       <div class="card">
         <label class="field-label" for="emailInput">
           1. Xác minh Email tài khoản đặt hàng <span class="req">*</span>
@@ -471,7 +471,7 @@
           5. Địa chỉ giao hàng chi tiết <span class="req">*</span>
         </label>
         <div class="field-hint">Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố</div>
-        <textarea id="addressInput" name="shipping_address" required placeholder="123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh"></textarea>
+        <textarea id="addressInput" name="shipping_address" autocomplete="street-address" required placeholder="123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh"></textarea>
       </div>
 
       <div class="card">
@@ -538,6 +538,34 @@
       let selectedQuantities = {};
       let googleIdToken = '';
       let requiresGoogleSignIn = false;
+
+      const STORAGE_KEY = 'ls_confirm_buyer_profile_v1';
+
+      function loadSavedBuyerProfile() {
+        try {
+          const raw = window.localStorage?.getItem(STORAGE_KEY);
+          if (!raw) return;
+          const prof = JSON.parse(raw);
+          if (prof.email && !emailInput.value && !requiresGoogleSignIn) emailInput.value = prof.email;
+          if (prof.name && !nameInput.value) nameInput.value = prof.name;
+          if (prof.phone && !phoneInput.value) phoneInput.value = prof.phone;
+          if (prof.address && !addressInput.value) addressInput.value = prof.address;
+        } catch (_) {}
+      }
+
+      function saveBuyerProfile() {
+        try {
+          window.localStorage?.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              email: emailInput.value.trim(),
+              name: nameInput.value.trim(),
+              phone: phoneInput.value.trim(),
+              address: addressInput.value.trim()
+            })
+          );
+        } catch (_) {}
+      }
 
       function showAlert(type, message) {
         alertBox.className = 'alert show ' + type;
@@ -819,6 +847,9 @@
 
       resetBtn.addEventListener('click', () => {
         const savedEmail = requiresGoogleSignIn ? emailInput.value : '';
+        try {
+          window.localStorage?.removeItem(STORAGE_KEY);
+        } catch (_) {}
         form.reset();
         if (savedEmail) emailInput.value = savedEmail;
         if (lockedOrder) {
@@ -880,6 +911,7 @@
             return;
           }
           const ord = data.order;
+          saveBuyerProfile();
           renderLockedOrder(ord, true);
           alreadyLockedBanner.classList.add('hidden');
           form.classList.add('hidden');
@@ -908,6 +940,7 @@
       });
 
       initGoogleSignInIfConfigured();
+      loadSavedBuyerProfile();
 
       const pathParts = window.location.pathname.replace(/\/+$/, '').split('/');
       const pathOrderId =

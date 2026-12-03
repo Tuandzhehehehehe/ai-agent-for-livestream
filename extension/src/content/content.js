@@ -1085,13 +1085,21 @@
         aiMessages.set(cid, record);
         upsertChip(record);
 
-        // Strict 3-lane guardrail: NEVER reply to Lane 3 (silent_drop) or blocked moderation comments
+        // Strict 3-lane guardrail + explicit status/review double-guard:
+        // NEVER reply to Lane 3 (silent_drop), blocked, or unapproved drafts
         const isSilentDrop =
           record.action_lane === 'silent_drop' ||
           record.moderation_status === 'blocked' ||
           record.intent === 'spam_or_irrelevant' ||
           record.intent === 'prompt_injection';
-        const rawAutoReply = isSilentDrop ? '' : (record.answer_draft?.answer || '');
+        const isDraftApprovedForChat =
+          record.answer_draft?.status === 'answered' &&
+          !record.needs_human_review &&
+          !record.answer_draft?.needs_human_review;
+        const rawAutoReply =
+          !isSilentDrop && isDraftApprovedForChat
+            ? (record.answer_draft?.answer || '')
+            : '';
         if (
           isAutoReplyEnabled &&
           !isSilentDrop &&

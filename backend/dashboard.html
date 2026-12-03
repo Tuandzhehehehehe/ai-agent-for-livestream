@@ -1197,30 +1197,59 @@
                       }
                     },
                     'Open Form ↗'
+                  ),
+                  h(
+                    'a',
+                    {
+                      href: '/obs-qr',
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      style: {
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        background: '#0f766e',
+                        color: '#ecfdf5',
+                        textDecoration: 'none'
+                      }
+                    },
+                    'OBS QR ↗'
                   )
                 )
               ),
               h(
-                'form',
-                {
-                  onSubmit: saveFormBaseUrl,
-                  style: { display: 'flex', gap: 6, marginBottom: 8, alignItems: 'center' }
-                },
-                h('input', {
-                  value: formBaseUrl,
-                  placeholder: 'Public Form Base URL (VD: http://127.0.0.1:8000 hoặc https://xxx.trycloudflare.com)',
-                  style: { fontSize: 11, padding: '5px 8px' },
-                  onChange: (ev) => setFormBaseUrl(ev.target.value)
+                'div',
+                { style: { display: 'flex', gap: 10, alignItems: 'center', marginBottom: 8, background: '#0f172a', padding: 8, borderRadius: 8 } },
+                h('img', {
+                  src: '/api/orders/qr.svg?t=' + encodeURIComponent(formBaseUrl || ''),
+                  alt: 'QR Confirm Form',
+                  style: { width: 54, height: 54, borderRadius: 6, background: '#fff', padding: 2, flexShrink: 0 }
                 }),
                 h(
-                  'button',
+                  'form',
                   {
-                    type: 'submit',
-                    className: 'action-confirm',
-                    style: { background: '#4f46e5', whiteSpace: 'nowrap' },
-                    disabled: savingFormUrl || !(formBaseUrl || '').trim()
+                    onSubmit: saveFormBaseUrl,
+                    style: { display: 'flex', gap: 6, alignItems: 'center', flex: 1 }
                   },
-                  savingFormUrl ? 'Saving...' : 'Save URL'
+                  h('input', {
+                    value: formBaseUrl,
+                    placeholder: 'Public Form Base URL (VD: https://xxx.trycloudflare.com)',
+                    style: { fontSize: 11, padding: '5px 8px' },
+                    onChange: (ev) => setFormBaseUrl(ev.target.value)
+                  }),
+                  h(
+                    'button',
+                    {
+                      type: 'submit',
+                      className: 'action-confirm',
+                      style: { background: '#4f46e5', whiteSpace: 'nowrap' },
+                      disabled: savingFormUrl || !(formBaseUrl || '').trim()
+                    },
+                    savingFormUrl ? 'Saving...' : 'Save URL'
+                  )
                 )
               ),
               h(

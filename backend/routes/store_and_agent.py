@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any
@@ -87,6 +88,53 @@ def build_store_and_agent_router(rt: AppRuntime) -> APIRouter:
         if _CONFIRM_FORM_PATH.is_file():
             return HTMLResponse(_CONFIRM_FORM_PATH.read_text(encoding="utf-8"))
         return HTMLResponse("<h1>Order Confirmation Form unavailable</h1>", status_code=404)
+
+    @router.get("/obs-qr", response_class=HTMLResponse)
+    def serve_obs_qr_overlay() -> HTMLResponse:
+        """Tier 2 OBS Browser Source widget: permanent scannable QR code pinned on Livestream video."""
+        custom_gf = rt.form_settings.get("google_form_url", "").strip()
+        base = (
+            rt.form_settings.get("public_base_url", "http://127.0.0.1:8000").strip().rstrip("/")
+            or "http://127.0.0.1:8000"
+        )
+        target_url = custom_gf or (base if "/confirm" in base else f"{base}/confirm")
+        escaped_url = html.escape(target_url)
+        return HTMLResponse(
+            f"""<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="refresh" content="30" />
+  <title>OBS Livestream QR Code</title>
+  <style>
+    body {{ margin: 0; padding: 12px; background: transparent; font-family: 'Segoe UI', Arial, sans-serif; }}
+    .obs-card {{
+      width: 230px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 2px solid #818cf8;
+      border-radius: 16px;
+      padding: 14px;
+      text-align: center;
+      color: #f8fafc;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    }}
+    .title {{ font-size: 13px; font-weight: 800; color: #c4b5fd; margin-bottom: 8px; letter-spacing: 0.3px; }}
+    .qr-wrap {{ background: #ffffff; border-radius: 10px; padding: 8px; display: inline-block; }}
+    .qr-wrap img {{ display: block; width: 170px; height: 170px; }}
+    .sub {{ font-size: 11px; color: #cbd5e1; margin-top: 8px; line-height: 1.35; }}
+    .url {{ font-size: 10px; color: #93c5fd; word-break: break-all; margin-top: 4px; }}
+  </style>
+</head>
+<body>
+  <div class="obs-card">
+    <div class="title">QUÉT QR XÁC NHẬN ĐƠN COD</div>
+    <div class="qr-wrap"><img src="/api/orders/qr.svg" alt="QR Xác Nhận Đơn Hàng" /></div>
+    <div class="sub">Chốt đơn trên chat xong, quét QR điền SĐT &amp; địa chỉ 1 chạm!</div>
+    <div class="url">{escaped_url}</div>
+  </div>
+</body>
+</html>"""
+        )
 
     @router.get("/health")
     async def health() -> dict[str, str | int | bool | None]:
