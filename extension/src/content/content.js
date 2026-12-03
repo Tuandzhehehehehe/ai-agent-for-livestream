@@ -117,7 +117,7 @@
       return true;
     }
     if (
-      /(?:Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!|Updated\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Merged\s+into\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Auto-confirmed\s+COD\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+(?:tạo|chốt|cập\s+nhật|dồn\s+thêm\s+vào|tự\s+động\s+chốt\s+thẳng)\s+(?:đơn\s+(?:COD\s+)?)?#ORD-(?:LIVE|DEMO)-\d+|Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|the\s+catalog\s+lists\s+\d+\s+simulated\s+units|có\s+giá\s+niêm\s+yết\s+là\s+\$\d)/i.test(
+      /(?:Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!|Updated\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Merged\s+into\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Auto-confirmed\s+COD\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+(?:tạo|chốt|cập\s+nhật|dồn\s+thêm\s+vào|tự\s+động\s+chốt\s+thẳng)\s+(?:đơn\s+(?:COD\s+)?)?#ORD-(?:LIVE|DEMO)-\d+|Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|the\s+catalog\s+lists\s+\d+\s+simulated\s+units|In\s+stock\s*\(\d+\):|Shop\s+còn\s+\d+\s+SP:|có\s+giá\s+niêm\s+yết\s+là\s+\$\d)/i.test(
         text
       )
     ) {
@@ -126,7 +126,56 @@
     return false;
   }
 
-  function formatPublicChatReply(sender, rawAnswer) {
+  function splitBodyIntoChatChunks(body, maxBodyLen) {
+    const cleanBody = String(body || '').replace(/\s+/g, ' ').trim();
+    if (!cleanBody) return [];
+    if (cleanBody.length <= maxBodyLen) return [cleanBody];
+
+    // Prefer splitting at item boundaries ("; ") so numbered product items stay intact
+    const segments = cleanBody.includes('; ')
+      ? cleanBody.split(/;\s+/).map((s, idx, arr) => (idx < arr.length - 1 ? `${s};` : s))
+      : cleanBody.split(/\s+/);
+
+    const chunks = [];
+    let current = '';
+
+    const pushPiece = (piece) => {
+      if (piece.length <= maxBodyLen) {
+        chunks.push(piece);
+        return;
+      }
+      // Fallback: split oversized single segment at spaces or hard limit
+      let rest = piece;
+      while (rest.length > maxBodyLen) {
+        const slice = rest.slice(0, maxBodyLen);
+        const spaceIdx = slice.lastIndexOf(' ');
+        const cutAt = spaceIdx >= Math.floor(maxBodyLen * 0.5) ? spaceIdx : maxBodyLen;
+        chunks.push(rest.slice(0, cutAt).trim());
+        rest = rest.slice(cutAt).trim();
+      }
+      if (rest) chunks.push(rest);
+    };
+
+    for (const seg of segments) {
+      if (!seg) continue;
+      const candidate = current ? `${current} ${seg}` : seg;
+      if (candidate.length <= maxBodyLen) {
+        current = candidate;
+      } else {
+        if (current) pushPiece(current);
+        if (seg.length <= maxBodyLen) {
+          current = seg;
+        } else {
+          pushPiece(seg);
+          current = '';
+        }
+      }
+    }
+    if (current) pushPiece(current);
+    return chunks.filter(Boolean);
+  }
+
+  function formatPublicChatReplyChunks(sender, rawAnswer, maxLen = 195) {
     const handle = String(sender || '').replace(/^@+/, '').trim();
     const cleaned = String(rawAnswer || '')
       .replace(/^(?:Draft|Bản nháp)\s*(?:\([^)]*\))?\s*:\s*/i, '')
@@ -134,10 +183,27 @@
       .replace(/\s*This is not live inventory\.?/gi, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (!cleaned) return '';
+    if (!cleaned) return [];
     const prefix = handle ? `🤖 @${handle} ` : '🤖 ';
     const full = `${prefix}${cleaned}`;
-    return truncateAtWordBoundary(full, 195);
+    if (full.length <= maxLen) return [full];
+
+    // Reserve space for "[1/9] " (or "[10/10] ") tag so every chunk stays <= 195 chars
+    const tagReserve = 8;
+    const maxBodyLen = Math.max(40, maxLen - prefix.length - tagReserve);
+    const bodyChunks = splitBodyIntoChatChunks(cleaned, maxBodyLen);
+    if (bodyChunks.length <= 1) {
+      return [truncateAtWordBoundary(full, maxLen)];
+    }
+    const total = bodyChunks.length;
+    return bodyChunks.map((chunk, idx) =>
+      truncateAtWordBoundary(`${prefix}[${idx + 1}/${total}] ${chunk}`, maxLen)
+    );
+  }
+
+  function formatPublicChatReply(sender, rawAnswer) {
+    const chunks = formatPublicChatReplyChunks(sender, rawAnswer);
+    return chunks[0] || '';
   }
 
   function updateCommentSendStatus(commentId, status, errorDetail = '') {
@@ -385,15 +451,26 @@
     }, 200);
   }
 
-  function enqueueYouTubeLiveChatReply(commentId, messageText) {
-    const text = String(messageText || '').trim();
-    if (!text || !isEnabled || !isAutoReplyEnabled) return false;
-    if (chatSendQueue.some((item) => item.commentId === commentId || item.text === text)) {
-      return false;
+  function enqueueYouTubeLiveChatReply(commentId, messageOrChunks) {
+    const messages = Array.isArray(messageOrChunks) ? messageOrChunks : [messageOrChunks];
+    if (!isEnabled || !isAutoReplyEnabled) return false;
+    let queuedAny = false;
+    for (const rawMsg of messages) {
+      const text = String(rawMsg || '').trim();
+      if (!text) continue;
+      if (
+        chatSendQueue.some(
+          (item) => item.commentId === commentId && item.text === text
+        )
+      ) {
+        continue;
+      }
+      rememberSentAiText(text);
+      chatSendQueue.push({ commentId, text });
+      queuedAny = true;
     }
-    rememberSentAiText(text);
+    if (!queuedAny) return false;
     updateCommentSendStatus(commentId, 'queued');
-    chatSendQueue.push({ commentId, text });
     processNextQueuedChatReply();
     return true;
   }
@@ -1022,9 +1099,9 @@
           rawAutoReply
         ) {
           autoRepliedIds.add(cid);
-          const chatReply = formatPublicChatReply(sender, rawAutoReply);
-          if (chatReply) {
-            enqueueYouTubeLiveChatReply(cid, chatReply);
+          const chatChunks = formatPublicChatReplyChunks(sender, rawAutoReply);
+          if (chatChunks.length) {
+            enqueueYouTubeLiveChatReply(cid, chatChunks);
           }
         }
 

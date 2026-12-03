@@ -41,6 +41,24 @@ if TYPE_CHECKING:
     from backend.runtime import AppRuntime
 
 
+_CATALOG_LIST_QUERY_PATTERN = re.compile(
+    r"\b(?:list\s+of\s+(?:the\s+|all\s+)?(?:products?|items?|goods|catalog)"
+    r"|(?:products?|items?|goods)\s+(?:that\s+are\s+|which\s+are\s+|currently\s+)?(?:in\s+stock|available|on\s+sale)"
+    r"|available\s+(?:products?|items?)"
+    r"|what\s+(?:products?|items?)\s+(?:do\s+you\s+(?:have|sell|offer)|are\s+(?:in\s+stock|available|on\s+sale))"
+    r"|show\s+(?:me\s+)?(?:all\s+|your\s+)?(?:products?|items?|catalog|menu)"
+    r"|what\s+do\s+you\s+sell"
+    r"|in[\s-]+stock\s+(?:products?|items?|list)"
+    r"|danh\s+sách\s+(?:sản\s+phẩm|sp|mặt\s+hàng|hàng)"
+    r"|liệt\s+kê\s+(?:các\s+)?(?:sản\s+phẩm|sp|mặt\s+hàng)"
+    r"|có\s+(?:những\s+)?(?:sản\s+phẩm|sp|mặt\s+hàng|mẫu|món)\s+nào"
+    r"|(?:sản\s+phẩm|sp|mặt\s+hàng|mẫu|món)\s+nào\s+(?:đang\s+)?(?:còn\s+hàng|còn|có\s+sẵn|bán)"
+    r"|shop\s+(?:đang\s+|có\s+)?bán\s+(?:những\s+)?gì"
+    r"|những\s+(?:sản\s+phẩm|sp|mặt\s+hàng)\s+nào)\b",
+    re.IGNORECASE,
+)
+
+
 def make_live_reply(
     answer: str,
     *,
@@ -354,9 +372,16 @@ def process_comment(
     action_lane: Literal["auto_answer", "policy_deflection", "silent_drop"] = "auto_answer"
     incident_logged = False
 
-    # Lane 2: Policy Auto-Deflection for refund/complaint/price_change/out-of-catalog questions
+    # Lane 2: Policy Auto-Deflection for refund/complaint/price_change/out-of-catalog/unanswered questions
+    has_question_or_answerable = (
+        final_intent in ANSWERABLE_INTENTS
+        or "?" in payload.text
+        or "？" in payload.text
+        or bool(EXPLICIT_QUESTION_CUE_PATTERN.search(payload.text))
+        or bool(EXPLICIT_QUESTION_CUE_PATTERN.search(strip_accents(payload.text)))
+    )
     if final_intent in POLICY_DEFLECTION_INTENTS or (
-        answer_draft is None and ("?" in payload.text or "？" in payload.text)
+        answer_draft is None and has_question_or_answerable
     ):
         action_lane = "policy_deflection"
         incident_logged = True
@@ -407,14 +432,81 @@ def _apply_auto_answer(
     result.answer_draft = make_live_reply(answer, intent=intent, sources=sources)
 
 
+async def _build_live_catalog_list_answer(
+    rt: AppRuntime,
+    *,
+    is_vi: bool,
+    stock_focused: bool,
+) -> tuple[Intent, str, list[AnswerSourceResponse]]:
+    """Build a concise, live-DB-grounded list of active in-stock products for YouTube chat."""
+    dataset = load_synthetic_data()
+    catalog_rows: list[tuple[str, str, float, int, str]] = []
+
+    facade = rt.facade
+    if facade is not None:
+        try:
+            products = await facade.products.list_active_products(rt.tenant_ctx, limit=100)
+            inventories = await facade.products.list_inventory_for_store(rt.tenant_ctx, limit=200)
+            inv_by_pid = {inv.product_id: inv.quantity_available for inv in inventories}
+            for p in products:
+                qty = inv_by_pid.get(p.product_id, 0)
+                if qty > 0:
+                    catalog_rows.append(
+                        (p.product_id, p.name, float(p.price), qty, p.short_description)
+                    )
+        except Exception:
+            catalog_rows.clear()
+
+    if not catalog_rows:
+        for p in dataset.products:
+            qty = await rt.get_live_stock(p.id, p.stock_quantity)
+            if qty > 0:
+                catalog_rows.append((p.id, p.name, float(p.price), qty, p.description))
+
+    target_intent: Intent = "stock_question" if stock_focused else "product_information"
+    if not catalog_rows:
+        empty_msg = (
+            "Hiện các sản phẩm trên phiên live tạm hết hàng — shop sẽ cập nhật thêm ngay ạ!"
+            if is_vi
+            else "All livestream catalog items are currently out of stock — restocking soon!"
+        )
+        return target_intent, empty_msg, []
+
+    total = len(catalog_rows)
+    header = f"Shop còn {total} SP: " if is_vi else f"In stock ({total}): "
+    entries: list[str] = []
+    sources: list[AnswerSourceResponse] = []
+
+    for idx, (pid, name, price, qty, desc) in enumerate(catalog_rows, start=1):
+        stock_txt = f"còn {qty}" if is_vi else f"x{qty}"
+        entries.append(f"{idx}. {name} (${price:.2f}, {stock_txt})")
+        sources.append(
+            AnswerSourceResponse(
+                source_type="product",
+                source_id=pid,
+                title=name,
+                excerpt=desc,
+            )
+        )
+
+    answer = header + "; ".join(entries)
+    return target_intent, answer, sources
+
+
 async def enhance_vietnamese_and_live_stock_qa(
     rt: AppRuntime,
     text: str,
     result: ClassifiedLiveComment,
 ) -> None:
-    """Improve Vietnamese Q&A accuracy and ground stock/price answers in live DB inventory."""
+    """Improve Vietnamese/English catalog, shipping & stock Q&A grounded in live DB inventory."""
     cleaned = text.strip()
-    if not cleaned or is_bot_echo_text(cleaned) or is_pure_compliment(cleaned):
+    if (
+        not cleaned
+        or is_bot_echo_text(cleaned)
+        or is_pure_compliment(cleaned)
+        or result.intent in SILENT_DROP_INTENTS
+        or result.intent in POLICY_DEFLECTION_INTENTS
+    ):
         return
     lowered = cleaned.casefold()
     unaccented = strip_accents(lowered)
@@ -424,6 +516,23 @@ async def enhance_vietnamese_and_live_stock_qa(
     policies_by_cat = {
         p.category.casefold(): p for p in get_effective_policies(dataset.policies)
     }
+
+    # 0. Store-wide catalog / in-stock product list queries (e.g. "list of products that are in stock")
+    if not matched_prods and (
+        _CATALOG_LIST_QUERY_PATTERN.search(lowered)
+        or _CATALOG_LIST_QUERY_PATTERN.search(unaccented)
+    ):
+        stock_focused = bool(
+            re.search(
+                r"\b(?:in\s+stock|available|còn\s+hàng|con\s+hang|còn|con|có\s+sẵn|co\s+san)\b",
+                lowered,
+            )
+        )
+        cat_intent, cat_ans, cat_sources = await _build_live_catalog_list_answer(
+            rt, is_vi=is_vi, stock_focused=stock_focused
+        )
+        _apply_auto_answer(result, intent=cat_intent, answer=cat_ans, sources=cat_sources)
+        return
 
     # 1. Refresh stock_question with live DB inventory
     if result.intent == "stock_question" and matched_prods:
@@ -450,7 +559,46 @@ async def enhance_vietnamese_and_live_stock_qa(
         _apply_auto_answer(result, intent="stock_question", answer=ans, sources=[prod_source])
         return
 
+    # 1b. English shipping fee / COD / freeship policy queries (when not asking specific tracking/arrival date)
     if not is_vi:
+        asks_en_shipping_fee = bool(
+            re.search(
+                r"\b(?:shipping\s+(?:fee|cost|rate|charge)|free\s+shipping|freeship|cash\s+on\s+delivery|\bcod\b)\b",
+                lowered,
+            )
+            and not re.search(
+                r"\b(?:when|date|arrive|arrival|track|tracking|carrier|guarantee|where\s+is)\b",
+                lowered,
+            )
+        )
+        if asks_en_shipping_fee:
+            ship_pol = policies_by_cat.get("shipping")
+            promo_pol = policies_by_cat.get("promotions")
+            en_sources: list[AnswerSourceResponse] = []
+            if ship_pol:
+                en_sources.append(
+                    AnswerSourceResponse(
+                        source_type="policy",
+                        source_id=ship_pol.id,
+                        title=ship_pol.category,
+                        excerpt=ship_pol.content,
+                    )
+                )
+            if promo_pol:
+                en_sources.append(
+                    AnswerSourceResponse(
+                        source_type="policy",
+                        source_id=promo_pol.id,
+                        title=promo_pol.category,
+                        excerpt=promo_pol.content,
+                    )
+                )
+            _apply_auto_answer(
+                result,
+                intent="shipping_policy",
+                answer="Standard COD shipping is $4.99, and orders from $30.00 qualify for Freeship (dispatched within 3 business days).",
+                sources=en_sources,
+            )
         return
 
     # 2. Vietnamese shipping fee / COD / freeship vs delivery time

@@ -17,6 +17,9 @@ SUPPORT_CONTACT = os.getenv("SUPPORT_HOTLINE_ZALO", "Hotline/Zalo 0900-888-999")
 ORDER_PENDING_EXPIRY_MINUTES = max(
     1, int(os.getenv("ORDER_PENDING_EXPIRY_MINUTES", "20"))
 )
+ORDER_MERGE_WINDOW_HOURS = max(
+    0.5, float(os.getenv("ORDER_MERGE_WINDOW_HOURS", "4"))
+)
 
 POLICY_DEFLECTION_INTENTS = frozenset(
     {

@@ -13,8 +13,8 @@ Báo cáo kiểm thử tự động xác minh luồng thu thập bình luận li
 | Số bình luận khôi phục khi khởi động lại (`Cold-Start Repository Read`) | 300 |
 | Số bình luận bị mất (`Lost comments`) | **0** |
 | Số bản ghi bị nhân đôi (`Duplicate records`) | **0** |
-| Độ trễ xử lý trung bình (`Mean latency`) | 7.28 ms |
-| Độ trễ phân vị `p50 / p95 / p99` | 7.03 ms / 10.7 ms / 13.28 ms |
+| Độ trễ xử lý trung bình (`Mean latency`) | 10.99 ms |
+| Độ trễ phân vị `p50 / p95 / p99` | 9.47 ms / 21.0 ms / 38.83 ms |
 
 ## 2. Xác minh Database Design (`livestream_sales_db` - 13 Collections & 7 Redis Key Patterns)
 

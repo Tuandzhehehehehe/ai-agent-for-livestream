@@ -20,6 +20,7 @@ _BOT_ECHO_PATTERN = re.compile(
     r"|Đã\s+(?:tạo|chốt|cập\s+nhật|dồn\s+thêm\s+vào|tự\s+động\s+chốt\s+thẳng)\s+(?:đơn\s+(?:COD\s+)?)?#ORD-(?:LIVE|DEMO)-\d+"
     r"|^(?:@[A-Za-z0-9_.-]+\s+)?(?:Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|Draft:\s*(?:Order|Updated\s+Order)\s+#ORD-|Bản\s+nháp:\s*Đã\s+(?:tạo|chốt|cập\s+nhật)\s+đơn\s+#ORD-)"
     r"|the\s+catalog\s+lists\s+\d+\s+simulated\s+units\s+for"
+    r"|In\s+stock\s*\(\d+\):|Shop\s+còn\s+\d+\s+SP:"
     r"|có\s+giá\s+niêm\s+yết\s+là\s+\$\d+\.\d{2}\s*\((?:còn|hiện)",
     re.IGNORECASE,
 )

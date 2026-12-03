@@ -1201,6 +1201,52 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(inj_res["action_lane"], "silent_drop")
             self.assertIsNone(inj_res["answer_draft"])
 
+            # 3b. Store-wide in-stock product list & English shipping fee queries (Lane 1 auto_answer)
+            cat_en = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "cat-en-1",
+                    "sender": "@minhduyhoang9118",
+                    "text": "Please provide a list of products that are in stock.",
+                    "authorType": "viewer",
+                    "timestamp": 1791569205000,
+                },
+            ).json()
+            self.assertEqual(cat_en["action_lane"], "auto_answer")
+            self.assertEqual(cat_en["intent"], "stock_question")
+            self.assertIsNotNone(cat_en["answer_draft"])
+            self.assertIn("In stock (11):", cat_en["answer_draft"]["answer"])
+            self.assertIn("Aurora Studio Ringlight", cat_en["answer_draft"]["answer"])
+            self.assertIn("Zenith Wireless Microphone", cat_en["answer_draft"]["answer"])
+            self.assertNotIn("more!", cat_en["answer_draft"]["answer"])
+
+            cat_vi = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "cat-vi-1",
+                    "sender": "@ViewerVI",
+                    "text": "Shop đang bán những sản phẩm nào?",
+                    "authorType": "viewer",
+                    "timestamp": 1791569206000,
+                },
+            ).json()
+            self.assertEqual(cat_vi["action_lane"], "auto_answer")
+            self.assertIn("Shop còn", cat_vi["answer_draft"]["answer"])
+
+            ship_en = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "ship-en-1",
+                    "sender": "@ViewerEN",
+                    "text": "Tell me your shipping fee please.",
+                    "authorType": "viewer",
+                    "timestamp": 1791569207000,
+                },
+            ).json()
+            self.assertEqual(ship_en["action_lane"], "auto_answer")
+            self.assertEqual(ship_en["intent"], "shipping_policy")
+            self.assertIn("$4.99", ship_en["answer_draft"]["answer"])
+
             # 4. TPos Automatic Order Merging (Dồn đơn) -> reaches Freeship ($30+) automatically!
             m1 = client.post(
                 "/api/plugin/comments",

@@ -38,6 +38,7 @@ from backend.order_parser import (
     to_safe_id,
 )
 from backend.schemas import (
+    ORDER_MERGE_WINDOW_HOURS,
     ORDER_PENDING_EXPIRY_MINUTES,
     AnswerSourceResponse,
     ClassifiedLiveComment,
@@ -244,23 +245,47 @@ async def get_customer_saved_shipping(
     handle: str,
 ) -> tuple[str | None, str | None, str | None]:
     facade = rt.facade
-    if facade is None:
-        return None, None, None
-    try:
-        cust_doc = await facade.customers.get_by_id(rt.tenant_ctx, customer_id)
-        if cust_doc is None:
-            cust_doc = await facade.customers.get_by_platform_identity(
-                rt.tenant_ctx, "youtube", handle
+    saved_phone: str | None = None
+    saved_addr: str | None = None
+    saved_email: str | None = None
+    if facade is not None:
+        try:
+            cust_doc = await facade.customers.get_by_id(rt.tenant_ctx, customer_id)
+            if cust_doc is None:
+                cust_doc = await facade.customers.get_by_platform_identity(
+                    rt.tenant_ctx, "youtube", handle
+                )
+            if cust_doc is not None:
+                saved_phone = cust_doc.default_phone
+                saved_addr = cust_doc.default_shipping_address
+                saved_email = cust_doc.default_email
+                if saved_phone and saved_addr:
+                    return saved_phone, saved_addr, saved_email
+        except DatabaseError:
+            pass
+
+    # Fallback: check the buyer's previously verified orders for legacy accounts
+    norm_handle = handle.strip().casefold()
+    order_candidates = [o for o in rt.live_orders if o.customer_handle.casefold() == norm_handle]
+    if facade is not None:
+        try:
+            order_candidates.extend(
+                await facade.orders.list_orders(rt.tenant_ctx, customer_handle=handle, limit=15)
             )
-        if cust_doc is not None:
-            return (
-                cust_doc.default_phone,
-                cust_doc.default_shipping_address,
-                cust_doc.default_email,
-            )
-    except DatabaseError:
-        pass
-    return None, None, None
+        except DatabaseError:
+            pass
+    for ord_doc in order_candidates:
+        if ord_doc.status not in {"confirmed", "packing", "shipped", "delivered"}:
+            continue
+        if order_needs_shipping_info(ord_doc):
+            continue
+        raw_addr = ord_doc.shipping_address or ""
+        ord_phone = extract_phone_number(raw_addr)
+        ord_addr = re.sub(r"\s*\(Phone:[^)]*\)\s*$", "", raw_addr).strip()
+        if ord_phone and ord_addr and not ord_addr.lower().startswith("pending"):
+            return saved_phone or ord_phone, saved_addr or ord_addr, saved_email
+
+    return saved_phone, saved_addr, saved_email
 
 
 async def find_viewer_pending_orders(
@@ -308,18 +333,27 @@ async def find_viewer_mergeable_order(
     rt: AppRuntime,
     handle: str,
 ) -> OrderDocument | None:
-    """Return the viewer's most recent active unshipped order in the current livestream session."""
+    """Return the viewer's recent unshipped order in the current live window (never locked/old orders)."""
     norm_handle = handle.strip().casefold()
     candidates: list[OrderDocument] = []
     seen_ids: set[str] = set()
+    now = utc_now()
+    merge_window_seconds = float(ORDER_MERGE_WINDOW_HOURS) * 3600.0
 
     def _can_merge(o: OrderDocument) -> bool:
-        return (
-            o.customer_handle.casefold() == norm_handle
-            and o.session_id == rt.session_id
-            and o.status in {"pending", "confirmed"}
-            and o.order_id not in seen_ids
-        )
+        if (
+            o.customer_handle.casefold() != norm_handle
+            or o.session_id != rt.session_id
+            or o.status not in {"pending", "confirmed"}
+            or o.order_id in seen_ids
+        ):
+            return False
+        if "[confirmed_via:" in (o.notes or ""):
+            return False
+        created = o.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        return (now - created).total_seconds() <= merge_window_seconds
 
     for o in rt.live_orders:
         if _can_merge(o):
