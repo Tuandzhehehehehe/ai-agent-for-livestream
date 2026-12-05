@@ -34,7 +34,7 @@ GENERAL_POLICY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 EXPLICIT_QUESTION_CUE_PATTERN = re.compile(
-    r"[?？]|\b(?:what|how|which|where|when|who|why|can|could|does|do|is|are|tell\s+me|giá|gia|bao\s+nhiêu|bao\s+nhieu|còn\s+hàng|con\s+hang|còn\s+không|con\s+khong|hết\s+hàng|het\s+hang|phí\s+ship|phi\s+ship|freeship|cod|đổi\s+trả|doi\s+tra|bảo\s+hành|bao\s+hanh|thông\s+tin|thong\s+tin|thông\s+số|thong\s+so|chất\s+liệu|chat\s+lieu|kích\s+thước|kich\s+thuoc|công\s+suất|cong\s+suat|màu\s+gì|mau\s+gi|dùng\s+sao|như\s+thế\s+nào|nhu\s+the\s+nao|tư\s+vấn|tu\s+van|cho\s+hỏi|cho\s+em\s+hỏi|cho\s+minh\s+hoi)\b",
+    r"[?？]|\b(?:what|how|which|where|when|who|why|can|could|does|do|is|are|tell\s+me|giá|gia|bao\s+nhiêu|bao\s+nhieu|còn\s+hàng|con\s+hang|còn\s+không|con\s+khong|hết\s+hàng|het\s+hang|phí\s+ship|phi\s+ship|freeship|cod|đổi\s+trả|doi\s+tra|trả\s+hàng|tra\s+hang|đổi\s+hàng|doi\s+hang|hoàn\s+trả|hoan\s+tra|chính\s+sách|chinh\s+sach|bảo\s+hành|bao\s+hanh|được\s+không|duoc\s+khong|duoc\s+ko|thông\s+tin|thong\s+tin|thông\s+số|thong\s+so|chất\s+liệu|chat\s+lieu|kích\s+thước|kich\s+thuoc|công\s+suất|cong\s+suat|màu\s+gì|mau\s+gi|dùng\s+sao|như\s+thế\s+nào|nhu\s+the\s+nao|tư\s+vấn|tu\s+van|cho\s+hỏi|cho\s+em\s+hỏi|cho\s+minh\s+hoi)\b",
     re.IGNORECASE,
 )
 COMPLIMENT_ONLY_PATTERN = re.compile(
@@ -43,7 +43,7 @@ COMPLIMENT_ONLY_PATTERN = re.compile(
 )
 VIETNAMESE_CHAR_PATTERN = re.compile(
     r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]"
-    r"|\b(?:giá\s+bao\s+nhiêu|gia\s+bao\s+nhieu|bao\s+nhiêu\s+tiền|bao\s+nhieu\s+tien|còn\s+hàng|con\s+hang|hết\s+hàng|het\s+hang|phí\s+ship|phi\s+ship|tiền\s+ship|tien\s+ship|giao\s+hàng|giao\s+hang|đổi\s+trả|doi\s+tra|bảo\s+hành|bao\s+hanh|khuyến\s+mãi|khuyen\s+mai|thu\s+hộ|thu\s+ho|chốt\s+đơn|chot\s+don|lên\s+đơn|len\s+don|shop\s+ơi|shop\s+oi|chot\s+\d|dat\s+\d|lay\s+\d|mua\s+\d|cho\s+(?:em|minh|anh|chi)\s+\d|den\s+ban|coc\s+su|ly\s+su|quat\s+cam\s+tay|binh\s+giu\s+nhiet|tui\s+tote|am\s+dun|khan\s+len|khan\s+choang|cu\s+sac|sac\s+usb|son\s+moi|son\s+li|mic\s+khong\s+day|bot\s+matcha|dia\s+chi|sđt|sdt)\b",
+    r"|\b(?:giá\s+bao\s+nhiêu|gia\s+bao\s+nhieu|bao\s+nhiêu\s+tiền|bao\s+nhieu\s+tien|còn\s+hàng|con\s+hang|hết\s+hàng|het\s+hang|phí\s+ship|phi\s+ship|tiền\s+ship|tien\s+ship|giao\s+hàng|giao\s+hang|đổi\s+trả|doi\s+tra|trả\s+hàng|tra\s+hang|đổi\s+hàng|doi\s+hang|hoàn\s+trả|hoan\s+tra|chính\s+sách|chinh\s+sach|của\s+shop|cua\s+shop|được\s+không|duoc\s+khong|duoc\s+ko|bảo\s+hành|bao\s+hanh|khuyến\s+mãi|khuyen\s+mai|thu\s+hộ|thu\s+ho|chốt\s+đơn|chot\s+don|lên\s+đơn|len\s+don|shop\s+ơi|shop\s+oi|chot\s+\d|dat\s+\d|lay\s+\d|mua\s+\d|cho\s+(?:em|minh|anh|chi)\s+\d|den\s+ban|coc\s+su|ly\s+su|quat\s+cam\s+tay|binh\s+giu\s+nhiet|tui\s+tote|am\s+dun|khan\s+len|khan\s+choang|cu\s+sac|sac\s+usb|son\s+moi|son\s+li|mic\s+khong\s+day|bot\s+matcha|dia\s+chi|sđt|sdt)\b",
     re.IGNORECASE,
 )
 ORDER_ACTION_PATTERN = re.compile(

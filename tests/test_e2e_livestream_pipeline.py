@@ -428,6 +428,29 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertFalse(ret_res["needs_human_review"])
             self.assertIn("14 ngày", ret_res["answer_draft"]["answer"])
 
+            # Verify accented & unaccented "trả hàng" / "tra hang" without "đổi" also resolve to Lane 1 auto_answer
+            for idx_ret, ret_text in enumerate(
+                (
+                    "chính sách trả hàng của shop",
+                    "chinh sach tra hang cua shop",
+                    "tra hang duoc khong shop",
+                ),
+                start=2,
+            ):
+                ret_var = client.post(
+                    "/api/plugin/comments",
+                    json={
+                        "id": f"vi-ret-{idx_ret}",
+                        "sender": f"@ViViewerRet{idx_ret}",
+                        "text": ret_text,
+                        "authorType": "viewer",
+                        "timestamp": 1791568943000 + idx_ret,
+                    },
+                ).json()
+                self.assertEqual(ret_var["intent"], "return_policy", msg=ret_text)
+                self.assertEqual(ret_var["action_lane"], "auto_answer", msg=ret_text)
+                self.assertIn("14 ngày", ret_var["answer_draft"]["answer"], msg=ret_text)
+
     def test_embedded_database_disk_persistence_across_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_file = Path(tmpdir) / "test_livestream_db.json"

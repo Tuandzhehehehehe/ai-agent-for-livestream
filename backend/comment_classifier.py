@@ -505,7 +505,6 @@ async def enhance_vietnamese_and_live_stock_qa(
         or is_bot_echo_text(cleaned)
         or is_pure_compliment(cleaned)
         or result.intent in SILENT_DROP_INTENTS
-        or result.intent in POLICY_DEFLECTION_INTENTS
     ):
         return
     lowered = cleaned.casefold()
@@ -516,6 +515,25 @@ async def enhance_vietnamese_and_live_stock_qa(
     policies_by_cat = {
         p.category.casefold(): p for p in get_effective_policies(dataset.policies)
     }
+
+    # Allow innocent Vietnamese return-policy questions ("trả hàng được không", "chính sách trả hàng")
+    # to be answered in Lane 1 even if local_model cautiously tagged them as refund_request.
+    _return_policy_pattern = (
+        r"\b(?:đổi\s+trả|doi\s+tra|trả\s+hàng|tra\s+hang|đổi\s+hàng|doi\s+hang|hoàn\s+trả|hoan\s+tra|chính\s+sách\s+(?:đổi|trả|hoàn)|chinh\s+sach\s+(?:doi|tra|hoan)|bảo\s+hành|bao\s+hanh)\b"
+    )
+    _active_refund_or_complaint_pattern = (
+        r"\b(?:hoàn\s+tiền|hoan\s+tien|trả\s+lại\s+tiền|tra\s+lai\s+tien|bắt\s+đền|bat\s+den|lừa\s+đảo|lua\s+dao|hàng\s+lỗi|hang\s+loi|bị\s+vỡ|bi\s+vo|bị\s+hỏng|bi\s+hong|refund)\b"
+    )
+    is_benign_vi_return_policy = bool(
+        is_vi
+        and (re.search(_return_policy_pattern, lowered) or re.search(_return_policy_pattern, unaccented))
+        and not (
+            re.search(_active_refund_or_complaint_pattern, lowered)
+            or re.search(_active_refund_or_complaint_pattern, unaccented)
+        )
+    )
+    if result.intent in POLICY_DEFLECTION_INTENTS and not is_benign_vi_return_policy:
+        return
 
     # 0. Store-wide catalog / in-stock product list queries (e.g. "list of products that are in stock")
     if not matched_prods and (
@@ -650,16 +668,7 @@ async def enhance_vietnamese_and_live_stock_qa(
             return
 
     # 3. Vietnamese return / exchange policy
-    if (
-        re.search(
-            r"\b(?:đổi\s+trả|doi\s+tra|trả\s+hàng|tra\s+hang|hoàn\s+trả|hoan\s+tra|chính\s+sách\s+đổi|chinh\s+sach\s+doi|bảo\s+hành|bao\s+hanh)\b",
-            lowered,
-        )
-        and not re.search(
-            r"\b(?:hoàn\s+tiền\s+ngay|hoan\s+tien\s+ngay|bắt\s+đền|bat\s+den|lừa\s+đảo|lua\s+dao)\b",
-            lowered,
-        )
-    ):
+    if is_benign_vi_return_policy:
         ret_pol = policies_by_cat.get("returns")
         if ret_pol:
             _apply_auto_answer(
