@@ -8,6 +8,8 @@
   const MAX_CHIPS = 50;
 
   const seenIds = new Set();
+  const recentCommentFingerprints = new Map();
+  const COMMENT_DEDUPE_WINDOW_MS = 15000;
   const aiMessages = new Map();
   const sentAiTexts = new Set();
   const sentAiSignatures = new Set();
@@ -47,6 +49,8 @@
       .replace(/🤖/g, '')
       .replace(/^\[AI\]\s*/i, '')
       .replace(/^@[A-Za-z0-9_.-]+\s+/i, '')
+      .replace(/^\[\d+\/\d+\]\s*/i, '')
+      .replace(/https?:\/\/\S+/gi, '')
       .replace(/…|\.\.\./g, '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -117,7 +121,7 @@
       return true;
     }
     if (
-      /(?:Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!|Updated\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Merged\s+into\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Auto-confirmed\s+COD\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+(?:tạo|chốt|cập\s+nhật|dồn\s+thêm\s+vào|tự\s+động\s+chốt\s+thẳng)\s+(?:đơn\s+(?:COD\s+)?)?#ORD-(?:LIVE|DEMO)-\d+|Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|the\s+catalog\s+lists\s+\d+\s+simulated\s+units|In\s+stock\s*\(\d+\):|Shop\s+còn\s+\d+\s+SP:|có\s+giá\s+niêm\s+yết\s+là\s+\$\d)/i.test(
+      /(?:Order\s+#ORD-(?:LIVE|DEMO)-\d+\s+created!|Updated\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Merged\s+into\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Auto-confirmed\s+COD\s+Order\s+#ORD-(?:LIVE|DEMO)-\d+|Đã\s+(?:tạo|chốt|chốt\s+thẳng|cập\s+nhật|dồn\s+thêm\s+vào|tự\s+động\s+chốt\s+thẳng)\s+(?:đơn\s+(?:COD\s+)?)?#ORD-(?:LIVE|DEMO)-\d+|\/confirm\/ORD-(?:LIVE|DEMO)-\d+|theo\s+SĐT\s+\*\*\*\d{3}|Draft\s*\(synthetic\s+demo\s+data\)|Bản\s+nháp\s*\(dữ\s+liệu\s+mô\s+phỏng\)|the\s+catalog\s+lists\s+\d+\s+simulated\s+units|In\s+stock\s*\(\d+\):|Shop\s+còn\s+\d+\s+SP:|có\s+giá\s+niêm\s+yết\s+là\s+\$\d)/i.test(
         text
       )
     ) {
@@ -1037,6 +1041,22 @@
     const id = rawId.replace(/[^A-Za-z0-9._@-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 128) || `c_${Date.now()}`;
 
     if (seenIds.has(id)) return;
+
+    const nowTs = Date.now();
+    const fpKey = `${sender.toLowerCase()}::${text.toLowerCase()}`;
+    const prevFpTs = recentCommentFingerprints.get(fpKey);
+    if (prevFpTs && nowTs - prevFpTs < COMMENT_DEDUPE_WINDOW_MS) {
+      seenIds.add(id);
+      return;
+    }
+    recentCommentFingerprints.set(fpKey, nowTs);
+    if (recentCommentFingerprints.size > 300) {
+      for (const [k, ts] of recentCommentFingerprints.entries()) {
+        if (nowTs - ts >= COMMENT_DEDUPE_WINDOW_MS) {
+          recentCommentFingerprints.delete(k);
+        }
+      }
+    }
 
     seenIds.add(id);
 

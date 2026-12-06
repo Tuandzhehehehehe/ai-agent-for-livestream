@@ -600,10 +600,14 @@ def _format_order_reply_text(
     was_returning_auto_confirmed: bool,
 ) -> str:
     items_desc = ", ".join(f"{it.quantity}x {it.product_name}" for it in order_doc.items)
-    short_items_desc = (
-        items_desc if len(items_desc) <= 46 else f"{items_desc[:43].rstrip()}..."
-    )
     confirm_url = rt.build_order_confirm_url(order_doc.order_id)
+    needs_link = order_doc.status != "confirmed"
+    max_items_len = 24 if (needs_link and len(confirm_url) > 45) else 46
+    short_items_desc = (
+        items_desc
+        if len(items_desc) <= max_items_len
+        else f"{items_desc[: max_items_len - 3].rstrip()}..."
+    )
     freeship_tag = " (Freeship!)" if order_doc.shipping_fee == 0.0 else ""
 
     if was_merged:
@@ -611,13 +615,13 @@ def _format_order_reply_text(
             status_note = (
                 "Đã xác nhận COD."
                 if order_doc.status == "confirmed"
-                else f"Xác nhận tại: {confirm_url}"
+                else f"Xác nhận: {confirm_url}"
             )
-            return f"Đã dồn thêm vào đơn #{order_doc.order_id} ({short_items_desc}, tổng ${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
+            return f"Đã dồn thêm vào đơn #{order_doc.order_id} ({short_items_desc}, ${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
         status_note = (
             "Confirmed COD."
             if order_doc.status == "confirmed"
-            else f"Confirm here: {confirm_url}"
+            else f"Confirm: {confirm_url}"
         )
         return f"Merged into Order #{order_doc.order_id}! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
 
@@ -634,14 +638,14 @@ def _format_order_reply_text(
         status_note = (
             "Đã xác nhận giao hàng COD."
             if order_doc.status == "confirmed"
-            else f"Điền SĐT & địa chỉ tại: {confirm_url}"
+            else f"Xác nhận: {confirm_url}"
         )
-        return f"Đã tạo đơn #{order_doc.order_id} ({short_items_desc}, tổng ${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
+        return f"Đã tạo đơn #{order_doc.order_id} ({short_items_desc}, ${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
 
     status_note = (
         "Confirmed COD."
         if order_doc.status == "confirmed"
-        else f"Confirm phone & address: {confirm_url}"
+        else f"Confirm: {confirm_url}"
     )
     return f"Order #{order_doc.order_id} created! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
 
@@ -1185,22 +1189,26 @@ async def confirm_order_from_form(
                 },
             )
 
+        verified_email: str | None = (payload.customer_email or "").strip().lower() or None
+        require_email_verification = (
+            os.getenv("REQUIRE_BUYER_EMAIL_VERIFICATION", "false").strip().lower()
+            in {"1", "true", "yes"}
+        )
         google_client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
-        if google_client_id and source_label == "web_form":
-            if not payload.google_id_token:
-                raise HTTPException(
-                    status_code=401,
-                    detail={
-                        "code": "google_signin_required",
-                        "message": "Vui lòng đăng nhập đúng tài khoản Google đã đặt hàng để xác nhận đơn.",
-                    },
+        if require_email_verification:
+            if google_client_id and source_label == "web_form":
+                if not payload.google_id_token:
+                    raise HTTPException(
+                        status_code=401,
+                        detail={
+                            "code": "google_signin_required",
+                            "message": "Vui lòng đăng nhập đúng tài khoản Google đã đặt hàng để xác nhận đơn.",
+                        },
+                    )
+                verified_email = await asyncio.to_thread(
+                    verify_google_id_token_sync, payload.google_id_token, google_client_id
                 )
-            verified_email = await asyncio.to_thread(
-                verify_google_id_token_sync, payload.google_id_token, google_client_id
-            )
-        else:
-            raw_email = (payload.customer_email or "").strip().lower()
-            if not raw_email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", raw_email):
+            elif not verified_email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", verified_email):
                 raise HTTPException(
                     status_code=422,
                     detail={
@@ -1208,42 +1216,41 @@ async def confirm_order_from_form(
                         "message": "Vui lòng nhập đúng địa chỉ email tài khoản đã đặt hàng (VD: ten_kenh@gmail.com).",
                     },
                 )
-            verified_email = raw_email
 
-        stored_email: str | None = None
-        if facade is not None:
-            try:
-                cust_doc = await facade.customers.get_by_id(rt.tenant_ctx, target_order.customer_id)
-                if cust_doc and cust_doc.notes:
-                    em_match = re.search(r"\[buyer_email:([^\]]+)\]", cust_doc.notes)
-                    if em_match:
-                        stored_email = em_match.group(1).strip().lower()
-            except DatabaseError:
-                pass
+            stored_email: str | None = None
+            if facade is not None:
+                try:
+                    cust_doc = await facade.customers.get_by_id(rt.tenant_ctx, target_order.customer_id)
+                    if cust_doc and cust_doc.notes:
+                        em_match = re.search(r"\[buyer_email:([^\]]+)\]", cust_doc.notes)
+                        if em_match:
+                            stored_email = em_match.group(1).strip().lower()
+                except DatabaseError:
+                    pass
 
-        if stored_email:
-            email_authorized = verified_email == stored_email
-        else:
-            email_local = verified_email.split("@", 1)[0]
-            norm_email_local = normalize_account_key(email_local)
-            expected_keys = {
-                k
-                for k in (
-                    normalize_account_key(target_order.customer_handle),
-                    normalize_account_key(target_order.customer_name),
+            if stored_email:
+                email_authorized = verified_email == stored_email
+            else:
+                email_local = (verified_email or "").split("@", 1)[0]
+                norm_email_local = normalize_account_key(email_local)
+                expected_keys = {
+                    k
+                    for k in (
+                        normalize_account_key(target_order.customer_handle),
+                        normalize_account_key(target_order.customer_name),
+                    )
+                    if k
+                }
+                email_authorized = bool(norm_email_local and norm_email_local in expected_keys)
+
+            if not email_authorized:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "unauthorized_buyer_account",
+                        "message": "Email không khớp với tài khoản đã đặt đơn hàng này. Chỉ đúng tài khoản đặt hàng mới được xác nhận!",
+                    },
                 )
-                if k
-            }
-            email_authorized = bool(norm_email_local and norm_email_local in expected_keys)
-
-        if not email_authorized:
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "unauthorized_buyer_account",
-                    "message": "Email không khớp với tài khoản đã đặt đơn hàng này. Chỉ đúng tài khoản đặt hàng mới được xác nhận!",
-                },
-            )
 
         requested_qty_map: dict[str, int] = {}
         if payload.item_quantities:
@@ -1314,7 +1321,9 @@ async def confirm_order_from_form(
         if payload.customer_name and payload.customer_name.strip():
             target_order.customer_name = payload.customer_name.strip()[:256]
 
-        note_parts = [f"[confirmed_via:{source_label}]", f"[buyer_email:{verified_email}]"]
+        note_parts = [f"[confirmed_via:{source_label}]"]
+        if verified_email:
+            note_parts.append(f"[buyer_email:{verified_email}]")
         if payload.note and payload.note.strip():
             note_parts.append(f"Customer note: {payload.note.strip()}")
         if target_order.notes:

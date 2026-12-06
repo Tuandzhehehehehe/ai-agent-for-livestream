@@ -981,22 +981,19 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertFalse(lookup_res.json()["order"]["is_locked"])
             self.assertIn("***", lookup_res.json()["order"]["customer_handle"])
 
-            # 3b. Another account's email is REJECTED with 403 Forbidden
-            wrong_acct_res = client.post(
+            # 3b. Missing/invalid phone or address is REJECTED with 422 (only phone & shipping_address are required)
+            bad_phone_res = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": order_id,
-                    "customer_email": "stranger999@gmail.com",
-                    "phone": "0912 345 678",
+                    "phone": "123456",
                     "shipping_address": "123 Nguyen Hue, District 1, HCM",
                 },
             )
-            self.assertEqual(wrong_acct_res.status_code, 403)
-            self.assertEqual(
-                wrong_acct_res.json()["detail"]["code"], "unauthorized_buyer_account"
-            )
+            self.assertEqual(bad_phone_res.status_code, 422)
+            self.assertEqual(bad_phone_res.json()["detail"]["code"], "invalid_phone")
 
-            # 4. Customer confirms via built-in web form with matching email & updates quantity 1 -> 3 (triggers Freeship >= $30)
+            # 4. Customer confirms via built-in web form with ONLY phone & address (no email required) & updates quantity 1 -> 3 (Freeship >= $30)
             prods_before = {
                 p["product_id"]: p["stock_quantity"]
                 for p in client.get("/api/store/products").json()["items"]
@@ -1007,7 +1004,6 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 "/api/orders/confirm",
                 json={
                     "order_id": f"#{order_id}",
-                    "customer_email": "formbuyer1@gmail.com",
                     "customer_name": "Minh Duy Hoang",
                     "phone": "0912 345 678",
                     "shipping_address": "123 Nguyen Hue, District 1, HCM",
@@ -1223,6 +1219,21 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             self.assertEqual(inj_res["action_lane"], "silent_drop")
             self.assertIsNone(inj_res["answer_draft"])
+
+            # 3a. Non-questions / pure greetings / casual chatter MUST NOT receive a reply (silent_drop)
+            for idx_chat, chat_txt in enumerate(("hello", "xin chào shop", "ok bạn ơi", "haha"), start=1):
+                chat_res = client.post(
+                    "/api/plugin/comments",
+                    json={
+                        "id": f"casual-{idx_chat}",
+                        "sender": f"@Casual{idx_chat}",
+                        "text": chat_txt,
+                        "authorType": "viewer",
+                        "timestamp": 1791569203000 + idx_chat,
+                    },
+                ).json()
+                self.assertEqual(chat_res["action_lane"], "silent_drop", msg=chat_txt)
+                self.assertIsNone(chat_res["answer_draft"], msg=chat_txt)
 
             # 3b. Store-wide in-stock product list & English shipping fee queries (Lane 1 auto_answer)
             cat_en = client.post(

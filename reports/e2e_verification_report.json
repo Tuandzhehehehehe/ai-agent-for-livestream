@@ -1,5 +1,5 @@
 {
-  "verified_at": "2026-12-05T06:13:56.761655+00:00",
+  "verified_at": "2026-12-06T11:32:24.688802+00:00",
   "long_session_stability": {
     "submitted_unique_comments": 300,
     "duplicate_retransmissions_sent": 25,
@@ -10,11 +10,11 @@
     "duplicate_records_created": 0,
     "http_200_count": 300,
     "latency_ms": {
-      "mean": 5.83,
-      "p50": 5.53,
-      "p95": 9.11,
-      "p99": 12.47,
-      "max": 19.46
+      "mean": 5.06,
+      "p50": 5.13,
+      "p95": 6.85,
+      "p99": 7.75,
+      "max": 12.38
     }
   },
   "database_repository_verification": {

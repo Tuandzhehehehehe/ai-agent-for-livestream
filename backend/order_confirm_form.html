@@ -361,8 +361,8 @@
     <div class="card header-card">
       <h1>Xác Nhận Đơn Hàng Livestream (COD)</h1>
       <p class="subtitle">
-        Chỉ đúng tài khoản email đã đặt hàng trên YouTube Live mới được xác nhận đơn này.
-        Sau khi xác nhận thành công, đơn hàng sẽ được khóa vĩnh viễn để ngăn chỉnh sửa hoặc đặt trùng.
+        Chỉ cần điền <strong>Số điện thoại</strong> và <strong>Địa chỉ giao hàng</strong> để xác nhận đơn COD.
+        Sau khi xác nhận thành công, đơn hàng sẽ được khóa lại để ngăn chỉnh sửa hoặc đặt trùng.
       </p>
     </div>
 
@@ -430,37 +430,16 @@
     <!-- Customer editable fields: ONLY visible while order is open (not locked) -->
     <form id="confirmForm" class="hidden" autocomplete="on">
       <div class="card">
-        <label class="field-label" for="emailInput">
-          1. Xác minh Email tài khoản đặt hàng <span class="req">*</span>
-        </label>
-        <div class="field-hint">
-          Nhập đúng email của tài khoản YouTube đã chốt đơn (VD: <code>ten_kenh@gmail.com</code>). Tài khoản khác sẽ bị từ chối.
-        </div>
-        <div id="googleSignInWrap" class="hidden" style="margin-bottom: 10px;">
-          <div id="googleSignInBtn"></div>
-          <div id="googleVerifiedBadge" class="google-verified-pill hidden"></div>
-        </div>
-        <input id="emailInput" name="customer_email" type="email" required placeholder="your_youtube_account@gmail.com" autocomplete="email" />
-      </div>
-
-      <div class="card">
         <label class="field-label">
-          2. Chọn số lượng muốn mua <span class="req">*</span>
+          1. Chọn số lượng muốn mua
         </label>
         <div class="field-hint">Bạn có thể tăng/giảm số lượng theo tồn kho thực tế (Freeship cho đơn từ $30.00)</div>
         <div id="quantityControls"></div>
       </div>
 
       <div class="card">
-        <label class="field-label" for="nameInput">
-          3. Họ và tên người nhận
-        </label>
-        <input id="nameInput" name="customer_name" type="text" placeholder="Nguyễn Văn A (không bắt buộc)" autocomplete="name" />
-      </div>
-
-      <div class="card">
         <label class="field-label" for="phoneInput">
-          4. Số điện thoại nhận hàng <span class="req">*</span>
+          2. Số điện thoại nhận hàng <span class="req">*</span>
         </label>
         <div class="field-hint">Shipper sẽ liên hệ số này khi giao hàng COD</div>
         <input id="phoneInput" name="phone" type="tel" required placeholder="0912345678" autocomplete="tel" />
@@ -468,15 +447,22 @@
 
       <div class="card">
         <label class="field-label" for="addressInput">
-          5. Địa chỉ giao hàng chi tiết <span class="req">*</span>
+          3. Địa chỉ giao hàng chi tiết <span class="req">*</span>
         </label>
         <div class="field-hint">Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố</div>
         <textarea id="addressInput" name="shipping_address" autocomplete="street-address" required placeholder="123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh"></textarea>
       </div>
 
       <div class="card">
+        <label class="field-label" for="nameInput">
+          4. Họ và tên người nhận (không bắt buộc)
+        </label>
+        <input id="nameInput" name="customer_name" type="text" placeholder="Nguyễn Văn A" autocomplete="name" />
+      </div>
+
+      <div class="card">
         <label class="field-label" for="noteInput">
-          6. Ghi chú giao hàng (không bắt buộc)
+          5. Ghi chú giao hàng (không bắt buộc)
         </label>
         <input id="noteInput" name="note" type="text" placeholder="Ví dụ: Giao giờ hành chính, gọi trước khi giao" />
       </div>
@@ -518,10 +504,6 @@
       const lockedBannerDesc = document.getElementById('lockedBannerDesc');
 
       const form = document.getElementById('confirmForm');
-      const googleSignInWrap = document.getElementById('googleSignInWrap');
-      const googleSignInBtn = document.getElementById('googleSignInBtn');
-      const googleVerifiedBadge = document.getElementById('googleVerifiedBadge');
-      const emailInput = document.getElementById('emailInput');
       const quantityControlsEl = document.getElementById('quantityControls');
       const nameInput = document.getElementById('nameInput');
       const phoneInput = document.getElementById('phoneInput');
@@ -536,8 +518,6 @@
       let lockedOrder = null;
       let isUrlLocked = false;
       let selectedQuantities = {};
-      let googleIdToken = '';
-      let requiresGoogleSignIn = false;
 
       const STORAGE_KEY = 'ls_confirm_buyer_profile_v1';
 
@@ -546,7 +526,6 @@
           const raw = window.localStorage?.getItem(STORAGE_KEY);
           if (!raw) return;
           const prof = JSON.parse(raw);
-          if (prof.email && !emailInput.value && !requiresGoogleSignIn) emailInput.value = prof.email;
           if (prof.name && !nameInput.value) nameInput.value = prof.name;
           if (prof.phone && !phoneInput.value) phoneInput.value = prof.phone;
           if (prof.address && !addressInput.value) addressInput.value = prof.address;
@@ -558,7 +537,6 @@
           window.localStorage?.setItem(
             STORAGE_KEY,
             JSON.stringify({
-              email: emailInput.value.trim(),
               name: nameInput.value.trim(),
               phone: phoneInput.value.trim(),
               address: addressInput.value.trim()
@@ -846,12 +824,10 @@
       });
 
       resetBtn.addEventListener('click', () => {
-        const savedEmail = requiresGoogleSignIn ? emailInput.value : '';
         try {
           window.localStorage?.removeItem(STORAGE_KEY);
         } catch (_) {}
         form.reset();
-        if (savedEmail) emailInput.value = savedEmail;
         if (lockedOrder) {
           renderQuantityControls(lockedOrder);
           updateLiveTotals();
@@ -867,10 +843,6 @@
           showAlert('error', 'Không xác định được đơn hàng. Vui lòng tải lại trang.');
           return;
         }
-        if (requiresGoogleSignIn && !googleIdToken) {
-          showAlert('error', 'Vui lòng bấm nút "Đăng nhập bằng Google" bằng đúng tài khoản đặt hàng trước khi xác nhận.');
-          return;
-        }
 
         const itemQuantitiesPayload = {};
         (lockedOrder.items || []).forEach((it) => {
@@ -883,8 +855,6 @@
 
         const payload = {
           order_id: lockedOrder.order_id,
-          customer_email: emailInput.value.trim(),
-          google_id_token: googleIdToken || null,
           customer_name: nameInput.value.trim() || null,
           phone: phoneInput.value.trim(),
           shipping_address: addressInput.value.trim(),
@@ -895,7 +865,7 @@
         };
 
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Đang xác minh & khóa đơn...';
+        submitBtn.textContent = 'Đang xác nhận & khóa đơn...';
         try {
           const res = await fetch('/api/orders/confirm', {
             method: 'POST',
@@ -907,7 +877,7 @@
             if (res.status === 409 && data?.detail?.code === 'order_already_confirmed') {
               await lookupOrder(lockedOrder.order_id, '', true);
             }
-            showAlert('error', data?.detail?.message || 'Không thể xác nhận đơn hàng. Vui lòng kiểm tra lại email tài khoản, SĐT và địa chỉ.');
+            showAlert('error', data?.detail?.message || 'Không thể xác nhận đơn hàng. Vui lòng kiểm tra lại SĐT và địa chỉ.');
             return;
           }
           const ord = data.order;
@@ -921,7 +891,6 @@
           [
             'Mã đơn: #' + ord.order_id + ' (ĐÃ KHÓA)',
             'Người nhận: ' + ord.customer_name + ' (' + ord.customer_handle + ')',
-            'Email xác minh: ' + emailInput.value.trim(),
             'Sản phẩm & số lượng: ' + itemsStr,
             'Tổng tiền COD: $' + Number(ord.total_amount).toFixed(2),
             'Giao đến: ' + ord.shipping_address
@@ -939,7 +908,6 @@
         }
       });
 
-      initGoogleSignInIfConfigured();
       loadSavedBuyerProfile();
 
       const pathParts = window.location.pathname.replace(/\/+$/, '').split('/');
