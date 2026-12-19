@@ -987,7 +987,7 @@ async def process_followup_shipping_comment(
     )
     asks_change_address = bool(
         re.search(
-            r"(?:đổi\s+địa\s+chỉ|doi\s+dia\s+chi|địa\s+chỉ\s+khác|dia\s+chi\s+khac|sửa\s+địa\s+chỉ|sua\s+dia\s+chi|change\s+(?:my\s+)?(?:shipping\s+)?address|different\s+address|update\s+(?:my\s+)?address)",
+            r"(?:đổi\s+(?:địa\s+chỉ|sđt|số\s+điện\s+thoại|thông\s+tin)|doi\s+(?:dia\s+chi|sdt|so\s+dien\s+thoai|thong\s+tin)|địa\s+chỉ\s+khác|dia\s+chi\s+khac|(?:sửa|cập\s+nhật)\s+(?:địa\s+chỉ|thông\s+tin|sđt)|(?:sua|cap\s+nhat)\s+(?:dia\s+chi|thong\s+tin|sdt)|change\s+(?:the\s+|my\s+)?(?:shipping\s+)?(?:address|phone|info|details)|different\s+address|update\s+(?:the\s+|my\s+)?(?:shipping\s+)?(?:address|phone|info|details))",
             payload.text,
             flags=re.IGNORECASE,
         )
@@ -997,7 +997,7 @@ async def process_followup_shipping_comment(
 
     async with rt.order_lock:
         clean_handle = payload.sender.strip() or "@viewer"
-        if asks_change_address and not (follow_phone or follow_addr):
+        if asks_change_address:
             latest_ord, lock_reason = await find_viewer_address_editable_order(rt, clean_handle)
             is_vi = is_vietnamese_text(payload.text)
             if latest_ord is None:
@@ -1016,19 +1016,10 @@ async def process_followup_shipping_comment(
                 return
             url_mode = "change_address" if latest_ord.status == "confirmed" else None
             confirm_url = rt.build_order_confirm_url(latest_ord.order_id, mode=url_mode)
-            link_part = (
-                f" bạn vui lòng cập nhật tại link bảo mật: {confirm_url}"
-                if confirm_url
-                else " bạn vui lòng nhắn trực tiếp SĐT + địa chỉ mới tại đây để shop cập nhật nhé!"
-            )
             reply_msg = (
-                f"Dạ, để đổi địa chỉ giao cho đơn #{latest_ord.order_id},{link_part}"
+                f"Dạ, bạn vui lòng cập nhật thông tin cho đơn #{latest_ord.order_id} tại form: {confirm_url}"
                 if is_vi
-                else (
-                    f"To update the shipping address for Order #{latest_ord.order_id}, please use your secure order link: {confirm_url}"
-                    if confirm_url
-                    else f"To update the shipping address for Order #{latest_ord.order_id}, please reply with your new phone & address."
-                )
+                else f"Please update your details for Order #{latest_ord.order_id} via the form: {confirm_url}"
             )
             result.auto_order = latest_ord.model_dump(mode="json")
             result.intent = "consequential_action"
@@ -1084,15 +1075,12 @@ async def process_followup_shipping_comment(
 
         is_vi = is_vietnamese_text(payload.text) or is_vietnamese_text(target_ord.notes or "")
         items_desc = ", ".join(f"{it.quantity}x {it.product_name}" for it in target_ord.items)
+        confirm_url = rt.build_order_confirm_url(target_ord.order_id)
         if is_vi:
             status_note = (
                 "Đã xác nhận thông tin giao hàng COD."
                 if target_ord.status == "confirmed"
-                else (
-                    "Vui lòng bổ sung SĐT (VD: o912 345 678 để tránh YouTube ẩn tin)."
-                    if "(Phone: pending)" in (target_ord.shipping_address or "")
-                    else "Vui lòng bổ sung địa chỉ nhận hàng."
-                )
+                else f"Vui lòng bổ sung thông tin tại form: {confirm_url}"
             )
             confirm_text = (
                 f"Đã cập nhật đơn #{target_ord.order_id} ({items_desc}, tổng ${target_ord.total_amount:.2f}). {status_note}"
@@ -1101,11 +1089,7 @@ async def process_followup_shipping_comment(
             status_note = (
                 "Confirmed COD with shipping details."
                 if target_ord.status == "confirmed"
-                else (
-                    "Please reply with phone (e.g. o912 345 678 to avoid YouTube filter)."
-                    if "(Phone: pending)" in (target_ord.shipping_address or "")
-                    else "Please reply with your shipping address."
-                )
+                else f"Please complete your details via the form: {confirm_url}"
             )
             confirm_text = (
                 f"Updated Order #{target_ord.order_id} ({items_desc}, total ${target_ord.total_amount:.2f}). {status_note}"

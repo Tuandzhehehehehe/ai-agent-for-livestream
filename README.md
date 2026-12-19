@@ -29,12 +29,12 @@ flowchart TD
    - **Operator Console & Hệ thống Báo cáo chuẩn TPos (`backend/dashboard.html`, `frontend/`)**:
      - Giao diện React 18 tại `/dashboard` (tích hợp fallback runtime offline, không phụ thuộc CDN) gồm 2 phân khu: **Vận hành Live** (bình luận, thread, đơn hàng, Multi-Agent, Vector RAG, DB overview) và **Báo cáo chuẩn TPos (5 Phân hệ)** với biểu đồ SVG Cột+Đường, Donut, Xuất–Nhập–Tồn, CRM Bom hàng, xuất CSV UTF-8 BOM & In A4 PDF (`/reports/print`).
    - **Form Xác nhận Đơn hàng Khách hàng (`backend/order_confirm_form.html`)**:
-     - Trang `/confirm/{order_id}` khóa cố định **Mã đơn + Tên sản phẩm**, cho chọn số lượng theo tồn kho thực tế, tự tính lại Freeship (`>= $30.00`), bắt buộc **xác minh đúng Email / tài khoản Google đã đặt hàng** (`403` nếu sai tài khoản) và **khóa vĩnh viễn sau 1 lần xác nhận** (`409` nếu gửi lại).
+     - Trang `/confirm/{order_id}?token=...` ký bảo mật HMAC-SHA256, khóa cố định **Mã đơn + Tên sản phẩm** (và khóa số lượng nếu khách đã nêu rõ trên live), tự tính lại Freeship (`>= $30.00`), hỗ trợ **xác thực chủ kênh YouTube OAuth (`GOOGLE_OAUTH_CLIENT_ID`, `youtube.readonly`)** chống mạo danh (`403` nếu sai chủ kênh), **khóa vĩnh viễn sau 1 lần xác nhận** (`409` + che PII), đổi địa chỉ qua `?mode=change_address` bắt buộc nhập đúng SĐT cũ (`previous_phone`) và rate-limit chống dò theo IP.
 
 2. **Tầng 2 — Tầng API & Điều phối Ứng dụng (API Gateway & Application Layer)**
    - **FastAPI Entrypoint (`backend/main.py`) & 4 Modular Routers (`backend/routes/`)**:
      - `backend/routes/comments.py`: Tiếp nhận comment (`POST /api/plugin/comments`), truy vấn danh sách, ghi chú thread nội bộ (`/thread`) và thống kê `/api/plugin/summary`.
-     - `backend/routes/orders.py`: Danh sách đơn, cập nhật trạng thái/hoàn kho (`/api/store/orders/{order_id}/status`), tra cứu & xác nhận form `/confirm`, Webhook Google Form (`POST /api/webhooks/google-form/confirm-order`), cấu hình URL public (`/api/settings/form-url`) và hết hạn đơn giữ hàng (`/api/orders/expire-pending`).
+     - `backend/routes/orders.py`: Danh sách đơn, cập nhật trạng thái/hoàn kho (`/api/store/orders/{order_id}/status`), tra cứu & xác nhận form `/confirm` (kèm HMAC token, YouTube OAuth & rate-limit IP), cấu hình URL public (`/api/settings/form-url`) và hết hạn đơn giữ hàng (`/api/orders/expire-pending`).
      - `backend/routes/reports.py`: Báo cáo tổng hợp TPos (`GET /api/reports/tpos/overview`), 3 API tải CSV UTF-8 BOM (`cod-orders.csv`, `product-revenue.csv`, `inventory-ledger.csv`) và trang in A4 (`GET /reports/print`).
      - `backend/routes/store_and_agent.py`: Phục vụ giao diện HTML, `/health`, Multi-Agent (`/api/agent/*`), Vector RAG (`/api/agent/rag/search`), sản phẩm (`/api/store/products`), seed và `/api/database/overview`.
    - **Runtime, Schemas & Guardrails**: `backend/runtime.py` (`AppRuntime`, quản lý vòng đời DB + vòng lặp nền tự hủy đơn treo), `backend/schemas.py` (Pydantic v2 contracts & ngưỡng cấu hình) và `backend/chat_safety.py` (rate limiting & content moderation).
@@ -46,11 +46,12 @@ flowchart TD
      - `backend/order_service.py`: Xử lý vòng đời đơn hàng khép kín gồm chốt đơn với `asyncio.Lock`, tự động chốt COD cho khách cũ, **dồn đơn kiểu TPos**, cập nhật thông tin giao hàng qua form/chat và tự động hủy đơn quá hạn hoàn kho.
      - `backend/reporting_service.py` & `backend/reporting_exports.py`: Tổng hợp số liệu 5 phân hệ TPos, chấm điểm **Cảnh báo Bom hàng (CRM)**, xuất CSV UTF-8 BOM và render HTML khổ in A4.
    - **Gói AI Core (`ai/`) & Mô hình cục bộ**:
-     - `ai/multi_agent.py`: **Multi-Agent StateGraph Orchestrator** điều phối 5 tác tử chuyên biệt (`ModerationGuardAgent`, `IntentTriageAgent`, `ToolCallingRAGAgent`, `AnswerSynthesisReviewAgent`, `OperationsAnalyticsAgent`) tương thích `LangGraph`.
-     - `ai/vector_rag.py`: **Hybrid Vector RAG** hỗ trợ `FAISS`, `ChromaDB` và vector cosine similarity nội bộ.
-     - `ai/agent_tools.py`: Schema & bộ thực thi Function/Tool Calling (`search_catalog_products`, `check_product_inventory`, `lookup_order_status`, `get_shipping_and_return_policy`, `search_knowledge_base_rag`).
+     - `ai/multi_agent.py`: **Multi-Agent StateGraph Orchestrator** điều phối **3 tác tử thời gian thực** (`IntentTriageAgent`, `ToolCallingRAGAgent`, `AnswerSynthesisReviewAgent`, cùng tác tử phân tích phiên offline `OperationsAnalyticsAgent`) trên `LangGraph` (có fallback `builtin_stategraph`).
+     - `ai/vector_rag.py`: **Hybrid Vector RAG** dùng `FAISS IndexFlatIP` (chuẩn hóa L2 = Cosine Similarity) trên 27 tài liệu (sản phẩm, FAQ, chính sách), có fallback `ChromaDB` và vector nội bộ.
+     - `ai/agent_tools.py`: Schema & bộ thực thi 8 công cụ Function/Tool Calling (`search_products`, `get_product_inventory`, `get_shipping_policy`, `get_return_policy`, `get_order_status`, `aggregate_frequent_questions_tool`, `identify_recurring_issues`, `summarize_livestream_session`).
      - `ai/customer_qa/`, `ai/operations/` (`comment_classifier`, `aggregation`, `session_summarizer`) & `ai/evaluation/`.
-     - `backend/local_model.py` (TF-IDF + LogisticRegression song ngữ Anh/Việt) & `backend/ollama_provider.py` (Ollama LLM tùy chọn).
+     - `backend/local_model.py`: Bộ phân loại ý định cục bộ `char_wb (2,5)` TF-IDF + `LogisticRegression` huấn luyện trên **650 mẫu cân bằng song ngữ Anh–Việt** (`SYN-LOCAL-INTENT-TRAIN-004`, 50 mẫu/nhãn × 13 nhãn) đạt **Accuracy `84.6%`**, **Macro Precision `94.9%`**, **Macro F1 `87.2%`**, **Selective Accuracy `100.0%`** (`76.9%` coverage) và **Unknown False-Accept `0.0%`**.
+     - `backend/ollama_provider.py`: Client **Hybrid Local LLM qua Ollama** (`qwen2.5:1.5b-instruct` / `qwen2.5:3b-instruct`, hỗ trợ GPU CUDA) dùng cho Tool Calling & tổng hợp câu trả lời bám sát bằng chứng RAG, tự fallback về Grounded Synthesis khi Ollama tắt hoặc timeout.
 
 4. **Tầng 4 — Tầng Truy cập & Lưu trữ Dữ liệu (Data Access & Persistence Layer)**
    - **Multi-Tenant Repositories (`backend/repositories/`)**: Tách biệt hoàn toàn khỏi gói `ai.*`, gồm `base.py` (`BaseRepository`, `BaseTenantRepository`), `tenant.py` (`CustomerRepository` lưu địa chỉ/SĐT/email mặc định), `catalog.py` (`ProductRepository` ghi sổ biến động `movements` Xuất–Nhập–Tồn) và `livestream.py` (`OrderRepository`, `CommentRepository`, `AnswerRepository`, `LivestreamRepository`).
@@ -78,9 +79,8 @@ flowchart TD
    - **QR Code cố định gắn OBS Overlay (`GET /obs-qr` & `GET /api/orders/qr.svg`)**: Bộ sinh mã QR SVG offline ([qr_generator.py](backend/qr_generator.py)) hiển thị ngay trên Dashboard và trang `/obs-qr` để ghim lên góc màn hình Live, giúp người xem trên TV/PC quét điện thoại xác nhận tức thì.
    - **Tự động dồn đơn kiểu TPos (Order Merging)**: Nếu cùng `@handle` chốt thêm sản phẩm trong cùng phiên live (`ORDER_MERGE_WINDOW_HOURS = 4` giờ, chưa khóa form/chưa giao), hệ thống gộp vào 1 đơn chung, trừ đúng tồn kho phát sinh và tự tính lại Freeship (`>= $30.00`).
    - **Tự động hủy đơn treo quá hạn (Auto-Expiry)**: Tác vụ nền (mặc định 20 phút, `ORDER_PENDING_EXPIRY_MINUTES` hoặc `POST /api/orders/expire-pending`) tự hủy đơn `pending` chưa điền SĐT/địa chỉ và hoàn tồn kho về kho.
-3. **Tầng 3 — Tối ưu thị trường Việt Nam: Zalo OA / Zalo Mini App & Google Form Webhook**:
-   - Hỗ trợ sẵn endpoint `POST /api/webhooks/zalo/confirm-order` (`source="zalo_miniapp"`, bảo vệ bằng `X-Zalo-Webhook-Secret`) để nhận SĐT xác thực 1 chạm từ API `getPhoneNumber` của Zalo Mini App và tự động chốt COD vào hệ thống.
-   - Hỗ trợ Webhook `POST /api/webhooks/google-form/confirm-order` + mã `docs/google_form_apps_script.gs` cho Google Form thật (`forms.gle/...`).
+3. **Tầng 3 — Tối ưu thị trường Việt Nam: Zalo OA / Zalo Mini App**:
+   - Sẵn sàng tích hợp webhook nhận SĐT xác thực 1 chạm từ API `getPhoneNumber` của Zalo Mini App và tự động chốt COD vào hệ thống.
 4. **Tầng 4 — Hướng mở rộng đa nền tảng (Multi-Platform Adapter)**:
    - Kiến trúc tách rời Tầng 2 (`backend/routes/`) và Tầng 3 (`backend/order_service.py`) sẵn sàng mở rộng kết nối **YouTube Shopping** (Shopify/Shopee), **Facebook Graph API** (tự nhắn Messenger khi khách comment) và **TikTok Shop API** trên cùng lõi AI Agent & MongoDB Multi-Tenant.
 
@@ -104,7 +104,7 @@ flowchart TD
 
 ```text
 ai/
-  multi_agent.py          # Multi-Agent StateGraph orchestrator (5 tác tử)
+  multi_agent.py          # Multi-Agent StateGraph orchestrator (3 tác tử real-time + analytics offline)
   vector_rag.py           # Hybrid Vector RAG (FAISS / ChromaDB / cosine fallback)
   agent_tools.py          # Function-calling tool definitions & executor
   customer_qa/            # schemas, intent, safety, retrieval, answer service
@@ -195,15 +195,19 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
   npm run dev
   ```
 
-### 3. Cấu hình Ollama Local LLM (Tùy chọn)
+### 3. Cấu hình Hybrid Ollama Local LLM (Khuyến nghị khi có GPU/RAM)
 
-Mặc định hệ thống chạy hoàn toàn độc lập không cần API key hay LLM. Nếu muốn sử dụng Ollama cục bộ để diễn đạt và gọi hàm (Tool Calling):
+Mặc định hệ thống chạy hoàn toàn độc lập bằng Rules + Local ML (650 mẫu) + Grounded Synthesis. Để bật chế độ **Hybrid Local LLM** (dùng Ollama `qwen2.5:1.5b-instruct` hoặc `qwen2.5:3b-instruct` cho Tool Calling & tổng hợp câu trả lời bám sát bằng chứng RAG), tạo file `.env` và chạy `uvicorn` kèm `--env-file .env`:
 
 ```env
-OLLAMA_ENABLED=false
+OLLAMA_ENABLED=true
 OLLAMA_BASE_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=qwen2.5:3b-instruct
-OLLAMA_TIMEOUT_SECONDS=30
+OLLAMA_MODEL=qwen2.5:1.5b-instruct
+OLLAMA_TIMEOUT_SECONDS=20
+```
+
+```powershell
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --env-file .env
 ```
 
 ---
@@ -225,7 +229,6 @@ OLLAMA_TIMEOUT_SECONDS=30
 - [Kiến trúc AI, Backend & Extension](docs/AI_ARCHITECTURE.md)
 - [Hợp đồng tích hợp API & Runtime](docs/AI_INTEGRATION_CONTRACT.md)
 - [Hướng dẫn tích hợp Database & Redis Multi-Tenant](docs/DATABASE_INTEGRATION_GUIDE.md)
-- [Hướng dẫn tích hợp Google Form & Apps Script](docs/GOOGLE_FORM_SETUP.md)
 - [Kiến trúc Extension YouTube Live](docs/YOUTUBE_LIVE_EXTENSION_PLAN.md)
 - [Báo cáo kiểm thử End-to-End & Phiên Livestream dài](docs/E2E_VERIFICATION_REPORT.md)
 - [Báo cáo đánh giá Golden Cases](docs/EVALUATION_REPORT.md)

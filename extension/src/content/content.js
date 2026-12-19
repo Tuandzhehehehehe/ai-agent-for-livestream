@@ -1119,10 +1119,21 @@
           !isSilentDrop && isDraftApprovedForChat
             ? (record.answer_draft?.answer || '')
             : '';
+        const chatDoc = resolveChatDocument();
+        const chatInputEl = chatDoc.querySelector(
+          'yt-live-chat-text-input-field-renderer #input[contenteditable], #input[contenteditable]'
+        );
+        const canSendInThisFrame =
+          Boolean(chatInputEl) &&
+          chatInputEl.getAttribute('contenteditable') !== 'false' &&
+          isElementVisible(chatInputEl);
+        const commentAgeMs = Math.abs(Date.now() - Number(record.timestamp || Date.now()));
+        const isStaleDuplicate = Boolean(record.is_duplicate) && commentAgeMs > 15000;
         if (
           isAutoReplyEnabled &&
+          canSendInThisFrame &&
           !isSilentDrop &&
-          !record.is_duplicate &&
+          !isStaleDuplicate &&
           !autoRepliedIds.has(cid) &&
           rawAutoReply
         ) {

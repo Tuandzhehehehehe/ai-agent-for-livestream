@@ -12,9 +12,9 @@ YouTube Live browser extension with private moderator/AI comment threads.
 ## Module boundaries
 
 - `ai.multi_agent`: Multi-Agent StateGraph orchestrator (`LangGraph` compatible
-  with built-in graph execution fallback) coordinating 5 specialized agents:
-  `ModerationGuardAgent`, `IntentTriageAgent`, `ToolCallingRAGAgent`,
-  `AnswerSynthesisReviewAgent`, and `OperationsAnalyticsAgent`.
+  with built-in graph execution fallback) coordinating 3 real-time agents
+  (`IntentTriageAgent`, `ToolCallingRAGAgent`, `AnswerSynthesisReviewAgent`)
+  plus the offline `OperationsAnalyticsAgent` for session reporting.
 - `ai.vector_rag`: Hybrid Vector RAG store supporting `FAISS`, `ChromaDB`, and
   built-in cosine similarity vector embeddings over products, FAQs, and active
   sales policies.
@@ -27,10 +27,12 @@ YouTube Live browser extension with private moderator/AI comment threads.
   summaries, and evidence-backed recommendations.
 - `ai.evaluation`: reproducible scenarios and metrics; measured results must
   be kept distinct from target thresholds.
-- `backend.local_model`: local TF-IDF character n-gram and Logistic Regression
-  intent classifier, trained from `backend/intent_training_data.json`.
-- `backend.ollama_provider`: local Ollama LLM client supporting both evidence-grounded
-  answer synthesis and native LLM tool/function calling (`Qwen` / `Llama`).
+- `backend.local_model`: local `char_wb (2, 5)` TF-IDF and Logistic Regression
+  bilingual intent classifier trained on 650 balanced examples (`SYN-LOCAL-INTENT-TRAIN-004`,
+  50 per intent across 13 intents) in `backend/intent_training_data.json`.
+- `backend.ollama_provider`: Hybrid local Ollama LLM client (`qwen2.5:1.5b-instruct` /
+  `qwen2.5:3b-instruct`) supporting both evidence-grounded answer synthesis and
+  native LLM tool/function calling, with automatic fallback to deterministic synthesis.
 - `backend.main`: HTTP ingestion, multi-agent & RAG endpoints, rate limiting,
   moderation, private comment threads, and MongoDB/Redis persistence via
   `StoreDatabaseFacade`.

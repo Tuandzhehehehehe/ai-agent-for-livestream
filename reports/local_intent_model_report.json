@@ -3,7 +3,7 @@
   "confidence_threshold": 0.1,
   "confusion_matrix": [
     [
-      1,
+      4,
       0,
       0,
       0,
@@ -12,10 +12,10 @@
       0,
       0,
       0,
-      1,
       0,
       0,
-      3
+      0,
+      1
     ],
     [
       0,
@@ -35,8 +35,23 @@
     [
       0,
       0,
-      5,
+      4,
       0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      5,
       0,
       0,
       0,
@@ -51,8 +66,8 @@
       0,
       0,
       0,
-      4,
       0,
+      4,
       0,
       0,
       0,
@@ -67,13 +82,88 @@
       0,
       0,
       0,
+      0,
+      4,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
       3,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
       0,
       2
     ],
@@ -83,48 +173,6 @@
       0,
       0,
       0,
-      4,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1
-    ],
-    [
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      5,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0
-    ],
-    [
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      5,
-      0,
-      0,
-      0,
-      0,
-      0
-    ],
-    [
-      0,
-      0,
       0,
       0,
       0,
@@ -132,55 +180,7 @@
       0,
       0,
       3,
-      1,
-      0,
-      0,
-      1
-    ],
-    [
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      4,
-      0,
-      0,
-      1
-    ],
-    [
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      4,
-      0,
-      1
-    ],
-    [
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      2,
-      3
+      2
     ],
     [
       0,
@@ -237,22 +237,22 @@
     "Confidence scores are not calibrated probabilities."
   ],
   "metrics": {
-    "accuracy": 0.7538461538461538,
-    "answerable_coverage": 0.7666666666666667,
-    "decision_coverage": 0.7076923076923077,
-    "macro_f1": 0.7772505272505271,
-    "macro_precision": 0.9176788124156545,
-    "macro_recall": 0.7538461538461537,
-    "selective_accuracy": 0.9565217391304348,
+    "accuracy": 0.8461538461538461,
+    "answerable_coverage": 0.8333333333333334,
+    "decision_coverage": 0.7692307692307693,
+    "macro_f1": 0.8717948717948718,
+    "macro_precision": 0.9487179487179488,
+    "macro_recall": 0.8461538461538461,
+    "selective_accuracy": 1.0,
     "unknown_false_accept_rate": 0.0,
-    "weighted_f1": 0.7772505272505272
+    "weighted_f1": 0.8717948717948719
   },
   "model": "tfidf-char-logreg-v1",
   "per_intent": {
     "complaint": {
-      "f1": 0.3333333333333333,
+      "f1": 0.8888888888888888,
       "precision": 1.0,
-      "recall": 0.2,
+      "recall": 0.8,
       "support": 5
     },
     "consequential_action": {
@@ -262,21 +262,21 @@
       "support": 5
     },
     "price_change_request": {
-      "f1": 1.0,
-      "precision": 1.0,
-      "recall": 1.0,
-      "support": 5
-    },
-    "price_question": {
       "f1": 0.8888888888888888,
       "precision": 1.0,
       "recall": 0.8,
       "support": 5
     },
-    "product_information": {
-      "f1": 0.75,
+    "price_question": {
+      "f1": 1.0,
       "precision": 1.0,
-      "recall": 0.6,
+      "recall": 1.0,
+      "support": 5
+    },
+    "product_information": {
+      "f1": 0.8888888888888888,
+      "precision": 1.0,
+      "recall": 0.8,
       "support": 5
     },
     "promotion_question": {
@@ -298,37 +298,37 @@
       "support": 5
     },
     "return_policy": {
-      "f1": 0.75,
-      "precision": 1.0,
-      "recall": 0.6,
-      "support": 5
-    },
-    "shipping_policy": {
-      "f1": 0.7272727272727273,
-      "precision": 0.6666666666666666,
-      "recall": 0.8,
-      "support": 5
-    },
-    "spam_or_irrelevant": {
       "f1": 0.8888888888888888,
       "precision": 1.0,
       "recall": 0.8,
       "support": 5
     },
-    "stock_question": {
-      "f1": 0.5714285714285714,
+    "shipping_policy": {
+      "f1": 1.0,
       "precision": 1.0,
-      "recall": 0.4,
+      "recall": 1.0,
+      "support": 5
+    },
+    "spam_or_irrelevant": {
+      "f1": 0.75,
+      "precision": 1.0,
+      "recall": 0.6,
+      "support": 5
+    },
+    "stock_question": {
+      "f1": 0.75,
+      "precision": 1.0,
+      "recall": 0.6,
       "support": 5
     },
     "unknown": {
-      "f1": 0.4166666666666667,
-      "precision": 0.2631578947368421,
+      "f1": 0.5,
+      "precision": 0.3333333333333333,
       "recall": 1.0,
       "support": 5
     }
   },
   "report_version": 1,
-  "training_dataset_id": "SYN-LOCAL-INTENT-TRAIN-002",
-  "training_examples": 260
+  "training_dataset_id": "SYN-LOCAL-INTENT-TRAIN-004",
+  "training_examples": 650
 }

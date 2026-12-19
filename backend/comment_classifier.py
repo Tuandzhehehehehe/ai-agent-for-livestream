@@ -63,10 +63,6 @@ POLICY_DEFLECTION_TEMPLATES: dict[str, tuple[str, str]] = {
         "Dạ giá sản phẩm được niêm yết cố định trên phiên live và tự động Freeship cho đơn từ ${freeship:.2f} ạ!",
         "Livestream prices are fixed, and orders from ${freeship:.2f} automatically receive free shipping!",
     ),
-    "consequential_action": (
-        "Dạ yêu cầu hỗ trợ đơn hàng đã được ghi nhận — bạn vui lòng nhắn mã đơn qua {contact} để xử lý ngay ạ!",
-        "Your order support request has been logged — please send your order ID to {contact} for immediate help!",
-    ),
     "_default": (
         "Dạ shop đã ghi nhận câu hỏi ngoài danh mục và sẽ phản hồi chi tiết — bạn có thể nhắn thêm qua {contact} nhé!",
         "Thanks for asking! This question is outside our live catalog — please message {contact} for full details.",
@@ -80,13 +76,15 @@ QA_PATTERNS: dict[str, re.Pattern[str]] = {
         r"|(?:products?|items?|goods)\s+(?:that\s+are\s+|which\s+are\s+|currently\s+)?(?:in\s+stock|available|on\s+sale)"
         r"|available\s+(?:products?|items?)"
         r"|what\s+(?:products?|items?)\s+(?:do\s+you\s+(?:have|sell|offer)|are\s+(?:in\s+stock|available|on\s+sale))"
+        r"|(?:are\s+there\s+|do\s+you\s+have\s+)?(?:any\s+)?other\s+(?:products?|items?|goods|options)"
+        r"|what\s+else\s+(?:do\s+you\s+(?:have|sell|offer)|is\s+(?:in\s+stock|available))"
         r"|show\s+(?:me\s+)?(?:all\s+|your\s+)?(?:products?|items?|catalog|menu)"
         r"|what\s+do\s+you\s+sell|in[\s-]+stock\s+(?:products?|items?|list)"
         r"|danh\s+sach\s+(?:san\s+pham|sp|mat\s+hang|hang)"
         r"|liet\s+ke\s+(?:cac\s+)?(?:san\s+pham|sp|mat\s+hang)"
-        r"|co\s+(?:nhung\s+)?(?:san\s+pham|sp|mat\s+hang|mau|mon)\s+nao"
+        r"|(?:co|con)\s+(?:nhung\s+)?(?:san\s+pham|sp|mat\s+hang|mau|mon|hang)\s+(?:nao(?:\s+khac)?|khac)"
         r"|(?:san\s+pham|sp|mat\s+hang|mau|mon)\s+nao\s+(?:dang\s+)?(?:con\s+hang|con|co\s+san|ban)"
-        r"|shop\s+(?:dang\s+|co\s+)?ban\s+(?:nhung\s+)?gi"
+        r"|shop\s+(?:dang\s+|co\s+|con\s+)?ban\s+(?:nhung\s+)?gi"
         r"|nhung\s+(?:san\s+pham|sp|mat\s+hang)\s+nao)\b",
         re.IGNORECASE,
     ),
@@ -456,7 +454,9 @@ def process_comment(
     action_lane: Literal["auto_answer", "policy_deflection", "silent_drop"] = "auto_answer"
     incident_logged = False
 
-    if final_intent in POLICY_DEFLECTION_INTENTS or (
+    if final_intent == "consequential_action" and answer_draft is None:
+        action_lane = "silent_drop"
+    elif final_intent in POLICY_DEFLECTION_INTENTS or (
         answer_draft is None and (final_intent in ANSWERABLE_INTENTS or is_question)
     ):
         action_lane = "policy_deflection"
