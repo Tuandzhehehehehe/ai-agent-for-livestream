@@ -587,7 +587,7 @@ def run_e2e_verification(
         arch_res = client.get("/api/agent/architecture")
         assert arch_res.status_code == 200
         arch_data = arch_res.json()
-        assert len(arch_data["agents"]) == 4
+        assert len(arch_data["agents"]) == 3
 
         tools_res = client.get("/api/agent/tools")
         assert tools_res.status_code == 200

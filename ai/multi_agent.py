@@ -174,11 +174,6 @@ class MultiAgentOrchestrator:
                     "name": "Answer Synthesis & Review Gate Agent",
                     "role": "Synthesizes grounded draft replies via Ollama/rules and flags conflicts for human operators.",
                 },
-                {
-                    "id": "operations_analytics_agent",
-                    "name": "Livestream Operations & Analytics Agent",
-                    "role": "Aggregates frequent questions, recurring issues, and session-level recommendations.",
-                },
             ],
             "edges": [
                 {"from": "intent_triage_agent", "to": "tool_calling_rag_agent", "condition": "always"},
