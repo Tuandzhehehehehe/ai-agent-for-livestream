@@ -6,6 +6,8 @@ import asyncio
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+import hashlib
+import hmac
 import logging
 import os
 import re
@@ -82,9 +84,14 @@ class AppRuntime:
         self.in_memory_stock_sold: dict[str, int] = {}
         self.order_lock = asyncio.Lock()
         self.form_settings: dict[str, str] = {
-            "public_base_url": os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").strip().rstrip("/"),
-            "google_form_url": os.getenv("ORDER_CONFIRM_GOOGLE_FORM_URL", "").strip(),
+            "google_form_url": os.getenv(
+                "ORDER_CONFIRM_GOOGLE_FORM_URL",
+                "https://docs.google.com/forms/d/e/1FAIpQLSfcAGtZl66ZHuHkz8Blo04FtyTHN7JDURvIWZ_3R_FmY6gDkA/viewform",
+            ).strip(),
         }
+        self.confirm_token_secret: bytes = os.getenv(
+            "ORDER_CONFIRM_SECRET", "livestream-ai-confirm-secret-v1"
+        ).encode("utf-8")
 
         self.orchestrator = MultiAgentOrchestrator(
             intent_model=self.intent_model,
@@ -99,16 +106,42 @@ class AppRuntime:
             return getattr(self.app.state, "db", None)
         return self.custom_db_facade
 
-    def build_order_confirm_url(self, order_id: str) -> str:
-        custom_gf = self.form_settings.get("google_form_url", "").strip()
-        if custom_gf:
-            return custom_gf
-        base = self.form_settings.get("public_base_url", "http://127.0.0.1:8000").strip().rstrip("/")
-        if not base:
-            base = "http://127.0.0.1:8000"
-        if "/confirm" in base:
-            return base
-        return f"{base}/confirm/{order_id}"
+    def generate_confirm_token(self, order_id: str) -> str:
+        clean_id = (order_id or "").strip().lstrip("#").upper()
+        return hmac.new(
+            self.confirm_token_secret,
+            clean_id.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:16]
+
+    def verify_confirm_token(self, order_id: str, token: str | None) -> bool:
+        provided = (token or "").strip().lower()
+        if not provided:
+            return False
+        expected = self.generate_confirm_token(order_id)
+        return hmac.compare_digest(provided, expected)
+
+    def build_order_confirm_url(
+        self,
+        order_id: str,
+        *,
+        product_summary: str = "",
+        customer_handle: str = "",
+    ) -> str:
+        from urllib.parse import quote_plus
+
+        token = self.generate_confirm_token(order_id)
+        google_form_url = self.form_settings.get("google_form_url", "").strip()
+        if not google_form_url:
+            return ""
+        if any(ph in google_form_url for ph in ("{order_id}", "{product}", "{handle}", "{token}")):
+            return (
+                google_form_url.replace("{order_id}", quote_plus(order_id))
+                .replace("{product}", quote_plus(product_summary))
+                .replace("{handle}", quote_plus(customer_handle))
+                .replace("{token}", quote_plus(token))
+            )
+        return google_form_url
 
     def upsert_recent_comment(self, item: ClassifiedLiveComment) -> None:
         for idx, existing in enumerate(self.recent_comments):

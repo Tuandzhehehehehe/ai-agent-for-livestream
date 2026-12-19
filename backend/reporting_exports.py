@@ -27,8 +27,12 @@ def _write_utf8_bom_csv(headers: list[str], rows: Iterable[list[Any]]) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-def export_cod_orders_csv(report: dict[str, Any]) -> bytes:
-    """UTF-8 BOM CSV for GHN / GHTK / Viettel Post shipping reconciliation."""
+def export_cod_orders_csv(
+    report: dict[str, Any],
+    *,
+    status_filter: str | None = None,
+) -> bytes:
+    """UTF-8 BOM CSV for GHN / GHTK / Viettel Post shipping reconciliation, optionally filtered by status."""
     headers = [
         "Mã đơn hàng",
         "Phiên live",
@@ -45,8 +49,12 @@ def export_cod_orders_csv(report: dict[str, Any]) -> bytes:
         "Ghi chú",
         "Thời gian tạo",
     ]
+    norm_status = (status_filter or "").strip().lower()
     rows = []
     for o in report.get("raw_orders", []):
+        if norm_status and norm_status != "all":
+            if str(o.get("status", "")).strip().lower() != norm_status:
+                continue
         items_str = "; ".join(
             f"{it['product_name']} x{it['quantity']}" for it in o.get("items", [])
         )

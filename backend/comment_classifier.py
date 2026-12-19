@@ -212,10 +212,18 @@ def fallback_livestream_draft(text: str) -> tuple[Intent, AnswerDraftResponse] |
         return None
 
     dataset = load_synthetic_data()
+    is_vi = is_vietnamese_text(cleaned)
     if GENERAL_POLICY_PATTERN.search(cleaned):
         effective = get_effective_policies(dataset.policies)
         if effective:
-            summaries = " ".join(p.content for p in effective[:2])
+            if is_vi:
+                summaries = (
+                    f"Chính sách shop: Giao hàng COD toàn quốc (phí ship ${STORE_POLICY['shipping_fee']:.2f}, "
+                    f"Freeship đơn từ ${STORE_POLICY['freeship_threshold']:.2f}, xuất kho trong {STORE_POLICY['dispatch_days']} ngày làm việc) "
+                    f"và hỗ trợ đổi trả trong vòng {STORE_POLICY['return_days']} ngày kể từ khi nhận hàng."
+                )
+            else:
+                summaries = " ".join(p.content for p in effective[:2])
             return (
                 "shipping_policy",
                 make_live_reply(
@@ -250,10 +258,24 @@ def fallback_livestream_draft(text: str) -> tuple[Intent, AnswerDraftResponse] |
             else "product_information"
         )
     )
+    if is_vi:
+        if inferred_intent == "shipping_policy":
+            reply_body = (
+                f"Shop hỗ trợ giao COD toàn quốc: phí ship ${STORE_POLICY['shipping_fee']:.2f}, "
+                f"Freeship đơn từ ${STORE_POLICY['freeship_threshold']:.2f}, xuất kho trong {STORE_POLICY['dispatch_days']} ngày làm việc."
+            )
+        elif inferred_intent == "return_policy":
+            reply_body = (
+                f"Shop hỗ trợ xem xét đổi/trả hàng trong vòng {STORE_POLICY['return_days']} ngày kể từ khi nhận hàng."
+            )
+        else:
+            reply_body = f"Thông tin {top.title}: {top.excerpt}"
+    else:
+        reply_body = top.excerpt
     return (
         inferred_intent,
         make_live_reply(
-            top.excerpt,
+            reply_body,
             intent=inferred_intent,
             sources=[
                 AnswerSourceResponse(

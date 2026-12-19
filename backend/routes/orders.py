@@ -1,4 +1,4 @@
-"""Routes for order listing, status transitions, public /confirm forms, webhooks, and auto-expiry."""
+"""Routes for order listing, status transitions, Google Form settings & webhook, and auto-expiry."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Header, HTTPException, Query
-from fastapi.responses import Response
 
 from backend.database import DatabaseError, OrderStatus
 from backend.order_service import (
@@ -17,7 +16,6 @@ from backend.order_service import (
     public_order_summary,
     update_order_status,
 )
-from backend.qr_generator import render_qr_svg
 from backend.schemas import (
     ORDER_PENDING_EXPIRY_MINUTES,
     FormUrlSettingsRequest,
@@ -46,7 +44,13 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
                 return {
                     "count": len(orders),
                     "storage_mode": "mongodb",
-                    "items": [o.model_dump(mode="json") for o in orders],
+                    "items": [
+                        {
+                            **o.model_dump(mode="json"),
+                            "confirm_url": rt.build_order_confirm_url(o.order_id),
+                        }
+                        for o in orders
+                    ],
                 }
             except DatabaseError:
                 pass
@@ -62,7 +66,13 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
         return {
             "count": len(filtered_orders),
             "storage_mode": "synthetic_memory",
-            "items": [o.model_dump(mode="json") for o in filtered_orders],
+            "items": [
+                {
+                    **o.model_dump(mode="json"),
+                    "confirm_url": rt.build_order_confirm_url(o.order_id),
+                }
+                for o in filtered_orders
+            ],
         }
 
     @router.post("/api/store/orders/{order_id}/status")
@@ -88,18 +98,12 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
             "expired_orders": expired,
         }
 
-    @router.get("/api/orders/public-config")
-    async def get_public_order_form_config() -> dict[str, Any]:
-        client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
-        return {
-            "google_oauth_client_id": client_id,
-            "requires_google_signin": bool(client_id),
-        }
-
     @router.get("/api/orders/lookup")
     async def lookup_public_order(
         order_id: str | None = Query(default=None),
         customer_handle: str | None = Query(default=None),
+        token: str | None = Query(default=None),
+        from_web: bool = Query(default=False),
     ) -> dict[str, Any]:
         found = await lookup_order_for_confirmation(
             rt, order_id=order_id, customer_handle=customer_handle
@@ -109,42 +113,79 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
                 status_code=404,
                 detail={"code": "order_not_found", "message": "No matching order found."},
             )
+        if token is not None and token.strip():
+            if not rt.verify_confirm_token(found.order_id, token):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "invalid_confirm_token",
+                        "message": "Mã bảo mật (token) của link đơn hàng không hợp lệ. Không thể truy cập đơn hàng của người khác.",
+                    },
+                )
+        elif from_web and order_id and not customer_handle:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "missing_confirm_token",
+                    "message": "Link xác nhận thiếu mã bảo mật (token). Vui lòng mở đúng link có ?token=... hoặc tra cứu bằng @handle của bạn.",
+                },
+            )
         return {"found": True, "order": await public_order_summary(rt, found)}
 
     @router.get("/api/orders/{order_id}/public")
-    async def get_public_order(order_id: str) -> dict[str, Any]:
+    async def get_public_order(
+        order_id: str,
+        token: str | None = Query(default=None),
+        from_web: bool = Query(default=False),
+    ) -> dict[str, Any]:
         found = await lookup_order_for_confirmation(rt, order_id=order_id)
         if found is None:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "order_not_found", "message": f"Order {order_id} not found."},
             )
+        if token is not None and token.strip():
+            if not rt.verify_confirm_token(found.order_id, token):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "invalid_confirm_token",
+                        "message": "Mã bảo mật (token) của link đơn hàng không hợp lệ.",
+                    },
+                )
+        elif from_web:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "missing_confirm_token",
+                    "message": "Link xác nhận thiếu mã bảo mật (token). Không thể truy cập bằng mã đơn đoán ngẫu nhiên.",
+                },
+            )
         return {"found": True, "order": await public_order_summary(rt, found)}
 
     @router.get("/api/settings/form-url")
     async def get_form_url_settings() -> dict[str, str]:
         return {
-            "public_base_url": rt.form_settings["google_form_url"]
-            or rt.form_settings["public_base_url"],
+            "public_base_url": rt.form_settings["google_form_url"],
             "sample_confirm_url": rt.build_order_confirm_url("ORD-LIVE-0001"),
         }
 
     @router.post("/api/settings/form-url")
     async def update_form_url_settings(payload: FormUrlSettingsRequest) -> dict[str, str]:
         cleaned = payload.public_base_url.strip().rstrip("/")
-        if not cleaned.startswith(("http://", "https://")):
+        if not cleaned.startswith(("http://", "https://")) or (
+            "docs.google.com/forms" not in cleaned and "forms.gle/" not in cleaned
+        ):
             raise HTTPException(
                 status_code=422,
-                detail={"code": "invalid_url", "message": "URL must start with http:// or https://"},
+                detail={
+                    "code": "invalid_google_form_url",
+                    "message": "Vui lòng nhập link Google Form hợp lệ (https://docs.google.com/forms/... hoặc https://forms.gle/...).",
+                },
             )
-        if "docs.google.com/forms" in cleaned or "forms.gle/" in cleaned:
-            rt.form_settings["google_form_url"] = cleaned
-        else:
-            rt.form_settings["google_form_url"] = ""
-            rt.form_settings["public_base_url"] = cleaned
+        rt.form_settings["google_form_url"] = cleaned
         return {
-            "public_base_url": rt.form_settings["google_form_url"]
-            or rt.form_settings["public_base_url"],
+            "public_base_url": rt.form_settings["google_form_url"],
             "sample_confirm_url": rt.build_order_confirm_url("ORD-LIVE-0001"),
         }
 
@@ -161,34 +202,6 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
                     },
                 )
 
-    @router.get("/api/orders/qr.svg")
-    async def get_confirm_qr_svg(
-        order_id: str | None = Query(default=None),
-    ) -> Response:
-        """Render a crisp offline SVG QR code pointing to the public /confirm URL (for OBS & TV viewers)."""
-        if order_id and order_id.strip():
-            target_url = rt.build_order_confirm_url(order_id.strip())
-        else:
-            custom_gf = rt.form_settings.get("google_form_url", "").strip()
-            if custom_gf:
-                target_url = custom_gf
-            else:
-                base = (
-                    rt.form_settings.get("public_base_url", "http://127.0.0.1:8000")
-                    .strip()
-                    .rstrip("/")
-                    or "http://127.0.0.1:8000"
-                )
-                target_url = base if "/confirm" in base else f"{base}/confirm"
-        svg = render_qr_svg(target_url, box_size=8, quiet_zone=3)
-        return Response(content=svg, media_type="image/svg+xml")
-
-    @router.post("/api/orders/confirm")
-    async def confirm_order_via_web_form(
-        payload: OrderConfirmFormRequest,
-    ) -> dict[str, Any]:
-        return await confirm_order_from_form(rt, payload, default_source="web_form")
-
     @router.post("/api/webhooks/google-form/confirm-order")
     async def confirm_order_via_google_form_webhook(
         payload: OrderConfirmFormRequest,
@@ -196,16 +209,5 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
     ) -> dict[str, Any]:
         _verify_webhook_secret("GOOGLE_FORM_WEBHOOK_SECRET", x_webhook_secret, "X-Webhook-Secret")
         return await confirm_order_from_form(rt, payload, default_source="google_form")
-
-    @router.post("/api/webhooks/zalo/confirm-order")
-    async def confirm_order_via_zalo_miniapp_webhook(
-        payload: OrderConfirmFormRequest,
-        x_zalo_webhook_secret: str | None = Header(default=None, alias="X-Zalo-Webhook-Secret"),
-    ) -> dict[str, Any]:
-        """Tier 3 Vietnam Market Webhook: receive 1-tap verified phone from Zalo Mini App getPhoneNumber."""
-        _verify_webhook_secret(
-            "ZALO_WEBHOOK_SECRET", x_zalo_webhook_secret, "X-Zalo-Webhook-Secret"
-        )
-        return await confirm_order_from_form(rt, payload, default_source="zalo_miniapp")
 
     return router

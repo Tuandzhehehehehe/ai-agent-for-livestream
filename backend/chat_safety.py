@@ -12,20 +12,8 @@ from typing import Callable, Sequence
 DEFAULT_RATE_LIMIT = 5
 DEFAULT_RATE_WINDOW_SECONDS = 10
 MAX_TRACKED_VIEWERS = 10_000
-DEFAULT_BLOCKED_TERMS = (
-    "fuck",
-    "fucking",
-    "shit",
-    "bitch",
-    "asshole",
-    "motherfucker",
-    "địt",
-    "đụ",
-    "lồn",
-    "cặc",
-    "đĩ",
-    "đéo",
-)
+# Spam & profanity filtering is delegated natively to YouTube Live moderation.
+DEFAULT_BLOCKED_TERMS: tuple[str, ...] = ()
 _URL_PATTERN = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 
 
@@ -108,10 +96,9 @@ class ContentModerator:
         return cls(blocked_terms=extra_terms)
 
     def inspect(self, text: str) -> ModerationResult:
+        """Delegate spam/profanity filtering natively to YouTube Live moderation."""
         if self._blocked_pattern and self._blocked_pattern.search(text):
             return ModerationResult(False, "blocked_term")
-        if len(_URL_PATTERN.findall(text)) > self.max_links:
-            return ModerationResult(False, "excessive_links")
         return ModerationResult(True)
 
 

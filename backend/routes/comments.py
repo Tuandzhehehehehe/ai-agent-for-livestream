@@ -269,6 +269,71 @@ def build_comments_router(rt: AppRuntime) -> APIRouter:
 
         return thread
 
+    @router.post("/api/plugin/comments/{comment_id:path}/review")
+    async def review_comment_item(
+        comment_id: str,
+        payload: dict[str, str],
+    ) -> dict[str, object]:
+        """Resolve a Needs Human Review comment via Approve, Edit & Reply, or Dismiss."""
+        safe_comment_id = to_safe_id(comment_id)
+        action = str(payload.get("action") or "approve").strip().lower()
+        reply_text = str(payload.get("reply_text") or "").strip()
+
+        target = next(
+            (c for c in rt.recent_comments if c.comment_id == safe_comment_id),
+            None,
+        )
+        if target is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "comment_not_found", "message": f"Comment {safe_comment_id} not found."},
+            )
+
+        final_reply = reply_text or (target.answer_draft.answer if target.answer_draft else "")
+        if action in {"approve", "edit"} and final_reply:
+            thread = rt.threads_by_comment.setdefault(safe_comment_id, [])
+            thread.append(
+                ThreadMessage(
+                    sender="Operator (Reviewed)",
+                    author_role="moderator",
+                    text=final_reply,
+                )
+            )
+            target.thread_messages = thread
+            if target.answer_draft is not None:
+                target.answer_draft.answer = final_reply
+                target.answer_draft.needs_human_review = False
+                target.answer_draft.status = "answered"
+
+        target.needs_human_review = False
+        target.reason = f"Reviewed ({action}) by operator."
+
+        facade = rt.facade
+        if facade is not None:
+            try:
+                draft = await facade.answer_drafts.get_latest_for_comment(
+                    rt.tenant_ctx, safe_comment_id
+                )
+                db_action = "dismissed" if action == "dismiss" else ("edited" if action == "edit" else "approved")
+                if draft is not None:
+                    was_pending = draft.seller_action == "pending"
+                    await facade.answer_drafts.record_seller_action(
+                        rt.tenant_ctx,
+                        draft.draft_id,
+                        action=db_action,
+                        final_reply_text=(final_reply or "[dismissed]")[:5000],
+                    )
+                    if was_pending and db_action != "dismissed":
+                        await facade.sessions.increment_metrics(
+                            rt.tenant_ctx,
+                            rt.session_id,
+                            drafts_approved=1,
+                        )
+            except DatabaseError as exc:
+                logger.warning("Failed to persist review action for %s: %s", safe_comment_id, exc)
+
+        return {"reviewed": True, "comment_id": safe_comment_id, "action": action}
+
     @router.get("/api/plugin/summary")
     async def summarize_comments() -> dict[str, object]:
         facade = rt.facade

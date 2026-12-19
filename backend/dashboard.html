@@ -170,14 +170,18 @@
             h(
               'p',
               { style: { margin: '4px 0 0', color: '#94a3b8', fontSize: 13 } },
-              'React 18 (' +
-                runtime.mode +
-                ') • Orchestrator: ' +
-                (health?.orchestrator_backend || 'stategraph') +
+              'Intent Model: ' +
+                (health?.ai_model || 'tfidf-char-logreg-v1') +
+                ' (' +
+                (health?.training_examples || 260) +
+                ' train) • Orchestrator: ' +
+                (health?.orchestrator_backend || 'langgraph') +
                 ' • Vector RAG: ' +
-                (health?.vector_rag_backend || 'local_vector') +
-                ' • Ollama: ' +
-                (health?.ollama_enabled ? 'enabled' : 'fallback mode')
+                (health?.vector_rag_backend || 'faiss') +
+                ' • Synthesis: ' +
+                (health?.ollama_configured
+                  ? 'Ollama (' + (health?.ollama_model || 'local') + ')'
+                  : 'Deterministic Grounded + Ollama Ready')
             )
           ),
           h(
@@ -445,6 +449,8 @@
         const expiring = props.expiring;
         const expireMsg = props.expireMsg;
 
+        const [orderCsvStatus, setOrderCsvStatus] = useState('all');
+
         const qs = new URLSearchParams();
         if (filters.date_range) qs.set('date_range', filters.date_range);
         if (filters.session_id && filters.session_id !== 'all') qs.set('session_id', filters.session_id);
@@ -453,6 +459,9 @@
           if (filters.end_date) qs.set('end_date', filters.end_date);
         }
         const qStr = qs.toString() ? '?' + qs.toString() : '';
+        const orderQs = new URLSearchParams(qs);
+        if (orderCsvStatus && orderCsvStatus !== 'all') orderQs.set('status', orderCsvStatus);
+        const orderQStr = orderQs.toString() ? '?' + orderQs.toString() : '';
 
         if (!report) {
           return h('div', { className: 'card' }, 'Đang tải dữ liệu Báo cáo chuẩn TPos...');
@@ -538,8 +547,24 @@
               ),
               h(
                 'div',
-                { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-                h('a', { className: 'export-link', href: '/api/reports/tpos/export/cod-orders.csv' + qStr }, '⬇ Đơn COD (.csv)'),
+                { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+                h(
+                  'select',
+                  {
+                    value: orderCsvStatus,
+                    onChange: (ev) => setOrderCsvStatus(ev.target.value),
+                    title: 'Lọc trạng thái đơn khi xuất CSV'
+                  },
+                  h('option', { value: 'all' }, 'Xuất đơn: Tất cả'),
+                  h('option', { value: 'confirmed' }, 'Chỉ đơn Confirmed'),
+                  h('option', { value: 'cancelled' }, 'Chỉ đơn Cancelled'),
+                  h('option', { value: 'pending' }, 'Chỉ đơn Pending')
+                ),
+                h(
+                  'a',
+                  { className: 'export-link', href: '/api/reports/tpos/export/cod-orders.csv' + orderQStr },
+                  '⬇ Xuất Đơn (' + orderCsvStatus + ') .csv'
+                ),
                 h('a', { className: 'export-link', href: '/api/reports/tpos/export/product-revenue.csv' + qStr }, '⬇ Doanh thu SP (.csv)'),
                 h('a', { className: 'export-link', href: '/api/reports/tpos/export/inventory-ledger.csv' + qStr }, '⬇ Xuất-Nhập-Tồn (.csv)'),
                 h('a', { className: 'export-link pdf', href: '/reports/print' + qStr, target: '_blank', rel: 'noopener noreferrer' }, '🖨 In / PDF A4 ↗')
@@ -841,14 +866,29 @@
         const [copiedForm, setCopiedForm] = useState(false);
         const [formBaseUrl, setFormBaseUrl] = useState('');
         const [savingFormUrl, setSavingFormUrl] = useState(false);
+        const [reviewDrafts, setReviewDrafts] = useState({});
+        const [reviewingId, setReviewingId] = useState(null);
 
-        const copyConfirmFormLink = (orderId) => {
-          const base = (formBaseUrl || window.location.origin).trim().replace(/\/+$/, '');
-          const isGoogleForm = base.includes('docs.google.com/forms') || base.includes('forms.gle/');
-          const url = isGoogleForm
-            ? base
-            : base + '/confirm' + (orderId ? '/' + encodeURIComponent(orderId) : '');
-          if (navigator.clipboard && navigator.clipboard.writeText) {
+        const handleReviewAction = async (commentId, action, fallbackText) => {
+          setReviewingId(commentId);
+          try {
+            const replyText = (reviewDrafts[commentId] ?? fallbackText ?? '').trim();
+            const res = await fetch('/api/plugin/comments/' + encodeURIComponent(commentId) + '/review', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action, reply_text: replyText })
+            });
+            if (res.ok) {
+              await refresh();
+            }
+          } finally {
+            setReviewingId(null);
+          }
+        };
+
+        const copyConfirmFormLink = (orderId, explicitUrl) => {
+          const url = explicitUrl || (formBaseUrl || '').trim();
+          if (url && navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(url).catch(() => {});
           }
           setCopiedForm(orderId || 'all');
@@ -876,23 +916,27 @@
         };
 
         const refresh = async () => {
+          const safeJson = (url, fallback) =>
+            fetch(url)
+              .then((r) => (r.ok ? r.json() : fallback))
+              .catch(() => fallback);
           try {
             const [hRes, aRes, sRes, cRes, pRes, oRes, dbRes] = await Promise.all([
-              fetch('/health').then((r) => r.json()),
-              fetch('/api/agent/architecture').then((r) => r.json()),
-              fetch('/api/plugin/summary').then((r) => r.json()),
-              fetch('/api/plugin/comments?limit=20').then((r) => r.json()),
-              fetch('/api/store/products').then((r) => r.json()),
-              fetch('/api/store/orders').then((r) => r.json()),
-              fetch('/api/database/overview').then((r) => r.json())
+              safeJson('/health', null),
+              safeJson('/api/agent/architecture', null),
+              safeJson('/api/plugin/summary', null),
+              safeJson('/api/plugin/comments?limit=20', []),
+              safeJson('/api/store/products', { items: [] }),
+              safeJson('/api/store/orders', { items: [] }),
+              safeJson('/api/database/overview', null)
             ]);
-            setHealth(hRes);
-            setArch(aRes);
-            setSummary(sRes);
-            setComments(cRes);
-            setProducts(pRes.items || []);
-            setOrders(oRes.items || []);
-            setDbOverview(dbRes);
+            if (hRes) setHealth(hRes);
+            if (aRes) setArch(aRes);
+            if (sRes) setSummary(sRes);
+            if (Array.isArray(cRes)) setComments(cRes);
+            if (pRes && Array.isArray(pRes.items)) setProducts(pRes.items);
+            if (oRes && Array.isArray(oRes.items)) setOrders(oRes.items);
+            if (dbRes) setDbOverview(dbRes);
           } catch (_) {}
         };
 
@@ -1178,56 +1222,52 @@
                     },
                     copiedForm === 'all' ? 'Copied Form Link ✓' : 'Copy Form Link'
                   ),
-                  h(
-                    'a',
-                    {
-                      href: '/confirm',
-                      target: '_blank',
-                      rel: 'noopener noreferrer',
-                      style: {
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        padding: '4px 10px',
-                        borderRadius: 6,
-                        fontSize: 11,
-                        fontWeight: 600,
-                        background: '#334155',
-                        color: '#e2e8f0',
-                        textDecoration: 'none'
-                      }
-                    },
-                    'Open Form ↗'
-                  ),
-                  h(
-                    'a',
-                    {
-                      href: '/obs-qr',
-                      target: '_blank',
-                      rel: 'noopener noreferrer',
-                      style: {
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        padding: '4px 10px',
-                        borderRadius: 6,
-                        fontSize: 11,
-                        fontWeight: 600,
-                        background: '#0f766e',
-                        color: '#ecfdf5',
-                        textDecoration: 'none'
-                      }
-                    },
-                    'OBS QR ↗'
-                  )
+                  (formBaseUrl || '').trim()
+                    ? h(
+                        'a',
+                        {
+                          href: (formBaseUrl || '').trim(),
+                          target: '_blank',
+                          rel: 'noopener noreferrer',
+                          style: {
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '4px 10px',
+                            borderRadius: 6,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            background: '#334155',
+                            color: '#e2e8f0',
+                            textDecoration: 'none'
+                          }
+                        },
+                        'Open Google Form ↗'
+                      )
+                    : h(
+                        'a',
+                        {
+                          href: 'https://forms.new',
+                          target: '_blank',
+                          rel: 'noopener noreferrer',
+                          style: {
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '4px 10px',
+                            borderRadius: 6,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            background: '#b45309',
+                            color: '#fef3c7',
+                            textDecoration: 'none'
+                          }
+                        },
+                        '+ Tạo Google Form mới ↗'
+                      )
                 )
               ),
               h(
                 'div',
                 { style: { display: 'flex', gap: 10, alignItems: 'center', marginBottom: 8, background: '#0f172a', padding: 8, borderRadius: 8 } },
-                h('img', {
-                  src: '/api/orders/qr.svg?t=' + encodeURIComponent(formBaseUrl || ''),
-                  alt: 'QR Confirm Form',
-                  style: { width: 54, height: 54, borderRadius: 6, background: '#fff', padding: 2, flexShrink: 0 }
-                }),
                 h(
                   'form',
                   {
@@ -1236,7 +1276,7 @@
                   },
                   h('input', {
                     value: formBaseUrl,
-                    placeholder: 'Public Form Base URL (VD: https://xxx.trycloudflare.com)',
+                    placeholder: 'Dán link Google Form (VD: https://docs.google.com/forms/d/e/.../viewform)',
                     style: { fontSize: 11, padding: '5px 8px' },
                     onChange: (ev) => setFormBaseUrl(ev.target.value)
                   }),
@@ -1319,17 +1359,16 @@
                                 type: 'button',
                                 className: 'action-confirm',
                                 style: { background: '#334155' },
-                                onClick: () => copyConfirmFormLink(o.order_id)
+                                onClick: () => copyConfirmFormLink(o.order_id, o.confirm_url)
                               },
                               copiedForm === o.order_id ? 'Copied ✓' : 'Copy Link'
                             )
                           : null,
-                        (o.status === 'pending' || String(o.shipping_address || '').toLowerCase().includes('pending')) &&
                         o.status !== 'cancelled'
                           ? h(
                               'a',
                               {
-                                href: '/confirm/' + encodeURIComponent(o.order_id),
+                                href: o.confirm_url || (formBaseUrl || '').trim(),
                                 target: '_blank',
                                 rel: 'noopener noreferrer',
                                 style: {
@@ -1379,6 +1418,89 @@
             )
           ),
           h(DatabaseDesignPanel, { dbOverview }),
+          h(
+            'div',
+            { className: 'card', style: { marginBottom: 18, borderColor: '#f59e0b' } },
+            h(
+              'div',
+              { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 } },
+              h(
+                'h3',
+                { style: { margin: 0, color: '#fbbf24' } },
+                '⚠ Needs Human Review Queue (' +
+                  comments.filter((c) => c.needs_human_review || c.action_lane === 'policy_deflection').length +
+                  ')'
+              ),
+              h('span', { style: { fontSize: 12, color: '#94a3b8' } }, 'Duyệt, chỉnh sửa câu trả lời hoặc bỏ qua bình luận cần kiểm tra')
+            ),
+            comments.filter((c) => c.needs_human_review || c.action_lane === 'policy_deflection').length === 0
+              ? h('div', { style: { fontSize: 13, color: '#94a3b8', padding: '8px 0' } }, 'Không có bình luận nào đang chờ duyệt.')
+              : comments
+                  .filter((c) => c.needs_human_review || c.action_lane === 'policy_deflection')
+                  .map((c) =>
+                    h(
+                      'div',
+                      { key: 'rev-' + c.comment_id, style: { padding: 12, background: '#0f172a', border: '1px solid #78350f', borderRadius: 8, marginTop: 8 } },
+                      h(
+                        'div',
+                        { style: { display: 'flex', justifyContent: 'space-between', fontSize: 13, gap: 8, flexWrap: 'wrap' } },
+                        h('strong', { style: { color: '#fde68a' } }, c.sender),
+                        h(
+                          'div',
+                          { style: { display: 'flex', gap: 6 } },
+                          h('span', { className: 'badge review' }, c.intent),
+                          h('span', { className: 'badge warm' }, c.action_lane || 'needs_review')
+                        )
+                      ),
+                      h('div', { style: { marginTop: 6, fontSize: 14 } }, c.text),
+                      c.reason
+                        ? h('div', { style: { marginTop: 4, fontSize: 12, color: '#fbbf24' } }, 'Lý do: ' + c.reason)
+                        : null,
+                      h(
+                        'div',
+                        { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
+                        h('input', {
+                          value: reviewDrafts[c.comment_id] !== undefined ? reviewDrafts[c.comment_id] : (c.answer_draft?.answer || ''),
+                          placeholder: 'Nhập hoặc chỉnh sửa câu trả lời cho khách...',
+                          style: { flex: 1, minWidth: 220, fontSize: 12, padding: '6px 10px' },
+                          onChange: (ev) =>
+                            setReviewDrafts((prev) => Object.assign({}, prev, { [c.comment_id]: ev.target.value }))
+                        }),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'action-confirm',
+                            disabled: reviewingId === c.comment_id,
+                            onClick: () => handleReviewAction(c.comment_id, 'approve', c.answer_draft?.answer || '')
+                          },
+                          '✓ Approve'
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'action-confirm',
+                            style: { background: '#4f46e5' },
+                            disabled: reviewingId === c.comment_id,
+                            onClick: () => handleReviewAction(c.comment_id, 'edit', c.answer_draft?.answer || '')
+                          },
+                          '✎ Edit & Save'
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'action-cancel',
+                            disabled: reviewingId === c.comment_id,
+                            onClick: () => handleReviewAction(c.comment_id, 'dismiss', '')
+                          },
+                          '✕ Dismiss'
+                        )
+                      )
+                    )
+                  )
+          ),
           h(
             'div',
             { className: 'card' },

@@ -135,20 +135,11 @@ class MultiAgentOrchestrator:
             from langgraph.graph import END, StateGraph  # type: ignore[import-not-found]
 
             workflow = StateGraph(LivestreamAgentState)
-            workflow.add_node("moderation_guard_agent", self._node_moderation_guard)
             workflow.add_node("intent_triage_agent", self._node_intent_triage)
             workflow.add_node("tool_calling_rag_agent", self._node_tool_calling_rag)
             workflow.add_node("answer_synthesis_review_agent", self._node_answer_synthesis_review)
 
-            workflow.set_entry_point("moderation_guard_agent")
-            workflow.add_conditional_edges(
-                "moderation_guard_agent",
-                lambda s: "blocked" if not s.get("moderation_allowed", True) else "allowed",
-                {
-                    "blocked": END,
-                    "allowed": "intent_triage_agent",
-                },
-            )
+            workflow.set_entry_point("intent_triage_agent")
             workflow.add_edge("intent_triage_agent", "tool_calling_rag_agent")
             workflow.add_edge("tool_calling_rag_agent", "answer_synthesis_review_agent")
             workflow.add_edge("answer_synthesis_review_agent", END)
@@ -168,11 +159,6 @@ class MultiAgentOrchestrator:
             "ollama_enabled": ollama.enabled,
             "ollama_model": ollama.model or "qwen2.5:3b-instruct (configurable)",
             "agents": [
-                {
-                    "id": "moderation_guard_agent",
-                    "name": "Moderation & Safety Guard Agent",
-                    "role": "Filters profanity, link spam, and untrusted prompt injection payloads.",
-                },
                 {
                     "id": "intent_triage_agent",
                     "name": "Intent & Lead Triage Agent",
@@ -195,50 +181,10 @@ class MultiAgentOrchestrator:
                 },
             ],
             "edges": [
-                {"from": "moderation_guard_agent", "to": "intent_triage_agent", "condition": "moderation_allowed == true"},
                 {"from": "intent_triage_agent", "to": "tool_calling_rag_agent", "condition": "always"},
                 {"from": "tool_calling_rag_agent", "to": "answer_synthesis_review_agent", "condition": "always"},
             ],
             "tools": [spec["function"]["name"] for spec in get_tool_definitions()],
-        }
-
-    def _node_moderation_guard(self, state: LivestreamAgentState) -> LivestreamAgentState:
-        text = state.get("text", "")
-        trace = list(state.get("agent_trace", []))
-        inspection = self.moderator.inspect(text)
-        if not inspection.allowed:
-            trace.append(
-                {
-                    "agent": "ModerationGuardAgent",
-                    "action": "block_comment",
-                    "detail": f"Blocked by content moderation ({inspection.reason}).",
-                }
-            )
-            return {
-                **state,
-                "moderation_allowed": False,
-                "moderation_reason": inspection.reason,
-                "intent": "spam_or_irrelevant",
-                "intent_source": "rules",
-                "lead_score": 0,
-                "lead_label": "cold",
-                "needs_human_review": True,
-                "review_reason": "Comment blocked by chat moderation.",
-                "agent_trace": trace,
-            }
-
-        trace.append(
-            {
-                "agent": "ModerationGuardAgent",
-                "action": "allow_comment",
-                "detail": "Passed safety and link-spam checks.",
-            }
-        )
-        return {
-            **state,
-            "moderation_allowed": True,
-            "moderation_reason": None,
-            "agent_trace": trace,
         }
 
     def _node_intent_triage(self, state: LivestreamAgentState) -> LivestreamAgentState:
@@ -434,11 +380,9 @@ class MultiAgentOrchestrator:
         if self._langgraph_app is not None:
             final_state = self._langgraph_app.invoke(initial_state)
         else:
-            state = self._node_moderation_guard(initial_state)
-            if state.get("moderation_allowed", True):
-                state = self._node_intent_triage(state)
-                state = self._node_tool_calling_rag(state)
-                state = self._node_answer_synthesis_review(state)
+            state = self._node_intent_triage(initial_state)
+            state = self._node_tool_calling_rag(state)
+            state = self._node_answer_synthesis_review(state)
             final_state = state
 
         return MultiAgentExecutionResult(

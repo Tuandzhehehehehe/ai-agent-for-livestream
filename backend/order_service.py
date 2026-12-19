@@ -2,16 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import timezone
-import json
 import logging
-import os
 import re
 from typing import TYPE_CHECKING, Any, Literal
-import urllib.error
-import urllib.parse
-import urllib.request
 
 from fastapi import HTTPException
 
@@ -116,41 +110,28 @@ def normalize_account_key(val: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (val or "").strip().lstrip("@").casefold())
 
 
-def verify_google_id_token_sync(id_token: str, expected_client_id: str) -> str:
-    url = (
-        "https://oauth2.googleapis.com/tokeninfo?id_token="
-        + urllib.parse.quote(id_token.strip(), safe="")
-    )
-    try:
-        with urllib.request.urlopen(url, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "code": "invalid_google_token",
-                "message": "Không thể xác thực tài khoản Google. Vui lòng đăng nhập lại.",
-            },
-        ) from exc
-    if str(data.get("aud", "")).strip() != expected_client_id:
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "code": "invalid_google_audience",
-                "message": "Token Google không hợp lệ cho ứng dụng này.",
-            },
-        )
-    email = str(data.get("email", "")).strip().lower()
-    email_verified = str(data.get("email_verified", "")).strip().lower() == "true"
-    if not email or not email_verified:
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "code": "unverified_google_email",
-                "message": "Tài khoản Google chưa xác minh email.",
-            },
-        )
-    return email
+def _youtube_handle_matches_email(handle_or_name: str, email: str) -> bool:
+    """Match verified Google email local-part against YouTube @handle (tolerating YouTube's random -xxx suffix)."""
+    if not email or "@" not in email or not handle_or_name:
+        return False
+    email_local = email.split("@", 1)[0].strip().casefold()
+    email_key = normalize_account_key(email_local)
+    if not email_key:
+        return False
+    raw_handle = handle_or_name.strip().lstrip("@").casefold()
+    handle_key = normalize_account_key(raw_handle)
+    if handle_key == email_key:
+        return True
+    # Strip YouTube's auto-generated suffix like "-d8c" or "-gc7jy" (e.g. @MinhDuyHoang-d8c vs minhduyhoang9118@gmail.com)
+    stripped_handle = re.sub(r"-[a-z0-9]{2,6}$", "", raw_handle)
+    base_handle_key = normalize_account_key(stripped_handle)
+    email_alpha = re.sub(r"\d+$", "", email_key)
+    handle_alpha = re.sub(r"\d+$", "", base_handle_key)
+    if base_handle_key and base_handle_key == email_key:
+        return True
+    if len(handle_alpha) >= 6 and handle_alpha == email_alpha:
+        return True
+    return False
 
 
 def apply_shipping_update_to_order(
@@ -600,7 +581,11 @@ def _format_order_reply_text(
     was_returning_auto_confirmed: bool,
 ) -> str:
     items_desc = ", ".join(f"{it.quantity}x {it.product_name}" for it in order_doc.items)
-    confirm_url = rt.build_order_confirm_url(order_doc.order_id)
+    confirm_url = rt.build_order_confirm_url(
+        order_doc.order_id,
+        product_summary=items_desc,
+        customer_handle=order_doc.customer_handle,
+    )
     needs_link = order_doc.status != "confirmed"
     max_items_len = 24 if (needs_link and len(confirm_url) > 45) else 46
     short_items_desc = (
@@ -615,13 +600,13 @@ def _format_order_reply_text(
             status_note = (
                 "Đã xác nhận COD."
                 if order_doc.status == "confirmed"
-                else f"Xác nhận: {confirm_url}"
+                else (f"Xác nhận: {confirm_url}" if confirm_url else "Vui lòng nhắn SĐT + địa chỉ để xác nhận COD.")
             )
             return f"Đã dồn thêm vào đơn #{order_doc.order_id} ({short_items_desc}, ${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
         status_note = (
             "Confirmed COD."
             if order_doc.status == "confirmed"
-            else f"Confirm: {confirm_url}"
+            else (f"Confirm: {confirm_url}" if confirm_url else "Please reply with phone & address to confirm COD.")
         )
         return f"Merged into Order #{order_doc.order_id}! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
 
@@ -638,14 +623,14 @@ def _format_order_reply_text(
         status_note = (
             "Đã xác nhận giao hàng COD."
             if order_doc.status == "confirmed"
-            else f"Xác nhận: {confirm_url}"
+            else (f"Xác nhận: {confirm_url}" if confirm_url else "Vui lòng nhắn SĐT + địa chỉ để xác nhận COD.")
         )
         return f"Đã tạo đơn #{order_doc.order_id} ({short_items_desc}, ${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
 
     status_note = (
         "Confirmed COD."
         if order_doc.status == "confirmed"
-        else f"Confirm: {confirm_url}"
+        else (f"Confirm: {confirm_url}" if confirm_url else "Please reply with phone & address to confirm COD.")
     )
     return f"Order #{order_doc.order_id} created! {short_items_desc} (${order_doc.total_amount:.2f}{freeship_tag}). {status_note}"
 
@@ -857,14 +842,60 @@ async def process_followup_shipping_comment(
         and not follow_addr
         and looks_like_standalone_address(payload.text)
     )
-    if not (follow_phone or follow_addr or maybe_standalone_addr):
+    asks_change_address = bool(
+        re.search(
+            r"(?:đổi\s+địa\s+chỉ|doi\s+dia\s+chi|địa\s+chỉ\s+khác|dia\s+chi\s+khac|sửa\s+địa\s+chỉ|sua\s+dia\s+chi|change\s+(?:my\s+)?(?:shipping\s+)?address|different\s+address|update\s+(?:my\s+)?address)",
+            payload.text,
+            flags=re.IGNORECASE,
+        )
+    )
+    if not (follow_phone or follow_addr or maybe_standalone_addr or asks_change_address):
         return
 
     async with rt.order_lock:
         clean_handle = payload.sender.strip() or "@viewer"
+        if asks_change_address and not (follow_phone or follow_addr):
+            latest_ord = await find_viewer_mergeable_order(rt, clean_handle)
+            if latest_ord is None:
+                return
+            is_vi = is_vietnamese_text(payload.text)
+            confirm_url = rt.build_order_confirm_url(
+                latest_ord.order_id,
+                product_summary=", ".join(f"{it.quantity}x {it.product_name}" for it in latest_ord.items),
+                customer_handle=latest_ord.customer_handle,
+            )
+            link_part = (
+                f" Bạn vui lòng điền địa chỉ mới tại Google Form: {confirm_url}"
+                if confirm_url
+                else " Bạn vui lòng nhắn trực tiếp SĐT + địa chỉ mới tại đây để shop cập nhật nhé!"
+            )
+            reply_msg = (
+                f"Dạ, để đổi địa chỉ giao cho đơn #{latest_ord.order_id},{link_part}"
+                if is_vi
+                else (
+                    f"To update the shipping address for Order #{latest_ord.order_id}, please submit the Google Form: {confirm_url}"
+                    if confirm_url
+                    else f"To update the shipping address for Order #{latest_ord.order_id}, please reply with your new phone & address."
+                )
+            )
+            result.auto_order = latest_ord.model_dump(mode="json")
+            result.intent = "consequential_action"
+            result.action_lane = "auto_answer"
+            result.incident_logged = False
+            result.lead_score = 95
+            result.lead_label = "hot"
+            result.needs_human_review = False
+            result.reason = None
+            result.answer_draft = make_live_reply(reply_msg, intent="consequential_action")
+            return
+
         pending_list = await find_viewer_pending_orders(
             rt, clean_handle, include_confirmed_missing_shipping=True
         )
+        if not pending_list and asks_change_address:
+            mergeable = await find_viewer_mergeable_order(rt, clean_handle)
+            if mergeable is not None:
+                pending_list = [mergeable]
         if not pending_list:
             return
 
@@ -1043,7 +1074,8 @@ async def public_order_summary(
         "status": order_doc.status,
         "payment_status": order_doc.payment_status,
         "is_locked": is_locked,
-        "requires_google_signin": bool(os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()),
+        "can_change_address": order_doc.status == "confirmed" and not needs_shipping,
+        "confirm_url": rt.build_order_confirm_url(order_doc.order_id),
         "items": enriched_items,
         "subtotal": order_doc.subtotal,
         "shipping_fee": order_doc.shipping_fee,
@@ -1059,6 +1091,7 @@ async def lookup_order_for_confirmation(
     *,
     order_id: str | None = None,
     customer_handle: str | None = None,
+    customer_email: str | None = None,
 ) -> OrderDocument | None:
     facade = rt.facade
     cleaned_oid = (order_id or "").strip().lstrip("#").strip()
@@ -1083,14 +1116,39 @@ async def lookup_order_for_confirmation(
                 return o
 
     cleaned_handle = (customer_handle or "").strip()
-    if cleaned_handle:
+    cleaned_email = (customer_email or "").strip().lower()
+    email_key = normalize_account_key(cleaned_email.split("@", 1)[0]) if "@" in cleaned_email else ""
+    bound_handles_for_email: set[str] = set()
+    if cleaned_email and facade is not None:
+        try:
+            all_custs = await facade.customers.list_customers(rt.tenant_ctx, limit=500)
+            for cust in all_custs:
+                if (cust.default_email or "").strip().lower() == cleaned_email:
+                    bound_handles_for_email.add(normalize_account_key(cust.platform_user_handle))
+        except Exception:
+            pass
+    if cleaned_handle or email_key or bound_handles_for_email:
         norm_no_at = cleaned_handle.lstrip("@").casefold()
+        norm_handle_key = normalize_account_key(cleaned_handle)
 
-        def _handle_matches(o: OrderDocument) -> bool:
-            return (
+        def _owner_matches(o: OrderDocument) -> bool:
+            if cleaned_handle and (
                 o.customer_handle.lstrip("@").casefold() == norm_no_at
                 or o.customer_name.lstrip("@").casefold() == norm_no_at
-            )
+                or (norm_handle_key and normalize_account_key(o.customer_handle) == norm_handle_key)
+            ):
+                return True
+            if bound_handles_for_email and normalize_account_key(o.customer_handle) in bound_handles_for_email:
+                return True
+            if email_key:
+                if (
+                    _youtube_handle_matches_email(o.customer_handle, cleaned_email)
+                    or _youtube_handle_matches_email(o.customer_name, cleaned_email)
+                ):
+                    return True
+                if cleaned_email and f"[buyer_email:{cleaned_email}]" in (o.notes or "").lower():
+                    return True
+            return False
 
         def _is_open_for_confirm(o: OrderDocument) -> bool:
             return o.status == "pending" or (
@@ -1103,13 +1161,13 @@ async def lookup_order_for_confirmation(
             try:
                 db_orders = await facade.orders.list_orders(rt.tenant_ctx, limit=500)
                 for o in db_orders:
-                    if _handle_matches(o) and o.order_id not in seen_ids:
+                    if _owner_matches(o) and o.order_id not in seen_ids:
                         candidates.append(o)
                         seen_ids.add(o.order_id)
             except DatabaseError:
                 pass
         for o in rt.live_orders:
-            if _handle_matches(o) and o.order_id not in seen_ids:
+            if _owner_matches(o) and o.order_id not in seen_ids:
                 candidates.append(o)
                 seen_ids.add(o.order_id)
 
@@ -1126,14 +1184,19 @@ async def confirm_order_from_form(
     rt: AppRuntime,
     payload: OrderConfirmFormRequest,
     *,
-    default_source: Literal["web_form", "google_form", "zalo_miniapp"],
+    default_source: Literal["google_form"] = "google_form",
 ) -> dict[str, Any]:
-    if not (payload.order_id or "").strip() and not (payload.customer_handle or "").strip():
+    verified_email: str | None = (payload.customer_email or "").strip().lower() or None
+    if (
+        not (payload.order_id or "").strip()
+        and not (payload.customer_handle or "").strip()
+        and not verified_email
+    ):
         raise HTTPException(
             status_code=422,
             detail={
                 "code": "missing_order_identifier",
-                "message": "Please provide an Order ID (e.g. ORD-LIVE-0009) or your YouTube @handle.",
+                "message": "Không xác định được tài khoản đặt hàng. Vui lòng bật Thu thập Email Google đã xác minh trên Google Form.",
             },
         )
 
@@ -1162,9 +1225,20 @@ async def confirm_order_from_form(
     facade = rt.facade
     async with rt.order_lock:
         target_order = await lookup_order_for_confirmation(
-            rt, order_id=payload.order_id, customer_handle=payload.customer_handle
+            rt,
+            order_id=payload.order_id,
+            customer_handle=payload.customer_handle,
+            customer_email=verified_email,
         )
         if target_order is None:
+            if verified_email:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "unauthorized_google_account",
+                        "message": f"Tài khoản Google ({verified_email}) không khớp với tài khoản đã bình luận đặt hàng trên livestream!",
+                    },
+                )
             raise HTTPException(
                 status_code=404,
                 detail={
@@ -1172,6 +1246,43 @@ async def confirm_order_from_form(
                     "message": "No matching livestream order found. Please check your Order ID or YouTube @handle.",
                 },
             )
+        if verified_email and "@" in verified_email:
+            _, _, bound_email = await get_customer_saved_shipping(
+                rt, target_order.customer_id or "", target_order.customer_handle
+            )
+            bound_email_norm = (bound_email or "").strip().lower()
+            stored_email_match = (
+                (bound_email_norm and bound_email_norm == verified_email)
+                or f"[buyer_email:{verified_email}]" in (target_order.notes or "").lower()
+            )
+            handle_match = _youtube_handle_matches_email(
+                target_order.customer_handle, verified_email
+            ) or _youtube_handle_matches_email(
+                target_order.customer_name, verified_email
+            )
+            # If this YouTube channel is ALREADY bound to a different Google email -> strictly block!
+            if bound_email_norm and bound_email_norm != verified_email:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "unauthorized_google_account",
+                        "message": f"Tài khoản Google ({verified_email}) không khớp với email đã liên kết của kênh {target_order.customer_handle}!",
+                    },
+                )
+            # If not bound yet, require either handle-email match OR explicit matching customer_handle on 1st-time bind
+            explicit_handle_match = bool(
+                payload.customer_handle
+                and normalize_account_key(payload.customer_handle)
+                == normalize_account_key(target_order.customer_handle)
+            )
+            if not stored_email_match and not handle_match and not explicit_handle_match:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "unauthorized_google_account",
+                        "message": f"Tài khoản Google ({verified_email}) không khớp với chủ đơn hàng #{target_order.order_id}!",
+                    },
+                )
         if target_order.status == "cancelled":
             raise HTTPException(
                 status_code=409,
@@ -1180,7 +1291,39 @@ async def confirm_order_from_form(
                     "message": f"Đơn hàng #{target_order.order_id} đã bị hủy và không thể xác nhận.",
                 },
             )
-        if is_order_locked_for_confirm(target_order):
+        if payload.confirm_token is not None and payload.confirm_token.strip():
+            if not rt.verify_confirm_token(target_order.order_id, payload.confirm_token):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "invalid_confirm_token",
+                        "message": "Mã bảo mật (token) không hợp lệ. Vui lòng mở đúng link xác nhận đơn hàng của bạn.",
+                    },
+                )
+
+        if payload.verify_handle is not None and payload.verify_handle.strip():
+            expected_keys = {
+                k
+                for k in (
+                    normalize_account_key(target_order.customer_handle),
+                    normalize_account_key(target_order.customer_name),
+                )
+                if k
+            }
+            provided_key = normalize_account_key(payload.verify_handle)
+            if not provided_key or provided_key not in expected_keys:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "unauthorized_buyer_handle",
+                        "message": "Tên kênh YouTube (@handle) không khớp với tài khoản đã đặt đơn này. Chỉ chính chủ đơn hàng mới được xác nhận hoặc đổi địa chỉ!",
+                    },
+                )
+
+        is_address_change = bool(
+            payload.allow_address_change and target_order.status == "confirmed"
+        )
+        if is_order_locked_for_confirm(target_order) and not is_address_change:
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -1190,67 +1333,6 @@ async def confirm_order_from_form(
             )
 
         verified_email: str | None = (payload.customer_email or "").strip().lower() or None
-        require_email_verification = (
-            os.getenv("REQUIRE_BUYER_EMAIL_VERIFICATION", "false").strip().lower()
-            in {"1", "true", "yes"}
-        )
-        google_client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
-        if require_email_verification:
-            if google_client_id and source_label == "web_form":
-                if not payload.google_id_token:
-                    raise HTTPException(
-                        status_code=401,
-                        detail={
-                            "code": "google_signin_required",
-                            "message": "Vui lòng đăng nhập đúng tài khoản Google đã đặt hàng để xác nhận đơn.",
-                        },
-                    )
-                verified_email = await asyncio.to_thread(
-                    verify_google_id_token_sync, payload.google_id_token, google_client_id
-                )
-            elif not verified_email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", verified_email):
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "code": "buyer_email_required",
-                        "message": "Vui lòng nhập đúng địa chỉ email tài khoản đã đặt hàng (VD: ten_kenh@gmail.com).",
-                    },
-                )
-
-            stored_email: str | None = None
-            if facade is not None:
-                try:
-                    cust_doc = await facade.customers.get_by_id(rt.tenant_ctx, target_order.customer_id)
-                    if cust_doc and cust_doc.notes:
-                        em_match = re.search(r"\[buyer_email:([^\]]+)\]", cust_doc.notes)
-                        if em_match:
-                            stored_email = em_match.group(1).strip().lower()
-                except DatabaseError:
-                    pass
-
-            if stored_email:
-                email_authorized = verified_email == stored_email
-            else:
-                email_local = (verified_email or "").split("@", 1)[0]
-                norm_email_local = normalize_account_key(email_local)
-                expected_keys = {
-                    k
-                    for k in (
-                        normalize_account_key(target_order.customer_handle),
-                        normalize_account_key(target_order.customer_name),
-                    )
-                    if k
-                }
-                email_authorized = bool(norm_email_local and norm_email_local in expected_keys)
-
-            if not email_authorized:
-                raise HTTPException(
-                    status_code=403,
-                    detail={
-                        "code": "unauthorized_buyer_account",
-                        "message": "Email không khớp với tài khoản đã đặt đơn hàng này. Chỉ đúng tài khoản đặt hàng mới được xác nhận!",
-                    },
-                )
 
         requested_qty_map: dict[str, int] = {}
         if payload.item_quantities:
@@ -1339,16 +1421,17 @@ async def confirm_order_from_form(
                     target_order.order_id,
                     exc,
                 )
-            await save_customer_default_shipping(
-                rt,
-                customer_id=target_order.customer_id or to_safe_id(f"cust-{target_order.customer_handle.lstrip('@').lower()}"),
-                handle=target_order.customer_handle,
-                display_name=target_order.customer_name,
-                phone=norm_phone,
-                address=clean_addr,
-                email=verified_email,
-                extra_tags=("livestream_buyer", "verified_buyer"),
-            )
+            if payload.save_as_default:
+                await save_customer_default_shipping(
+                    rt,
+                    customer_id=target_order.customer_id or to_safe_id(f"cust-{target_order.customer_handle.lstrip('@').lower()}"),
+                    handle=target_order.customer_handle,
+                    display_name=target_order.customer_name,
+                    phone=norm_phone,
+                    address=clean_addr,
+                    email=verified_email,
+                    extra_tags=("livestream_buyer", "verified_buyer"),
+                )
 
         rt.sync_live_order(target_order, refresh_comments=True)
         return {

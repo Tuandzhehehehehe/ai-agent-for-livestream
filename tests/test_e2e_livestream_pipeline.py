@@ -848,7 +848,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             self.assertIsNotNone(ord1["auto_order"])
             self.assertEqual(ord1["auto_order"]["status"], "pending")
-            self.assertIn(f"/confirm/{ord1['auto_order']['order_id']}", ord1["answer_draft"]["answer"])
+            self.assertIn(ord1["auto_order"]["order_id"], ord1["answer_draft"]["answer"])
 
             upd1 = client.post(
                 "/api/plugin/comments",
@@ -952,13 +952,12 @@ class LivestreamEndToEndTests(unittest.TestCase):
         app = create_app(db_facade=facade)
 
         with InProcessAppClient(app) as client:
-            # 1. Built-in /confirm and /confirm/{order_id} HTML routes render cleanly with locked read-only order card
-            form_page = client.get("/confirm")
-            self.assertEqual(form_page.status_code, 200)
-            self.assertIn("Xác Nhận Đơn Hàng Livestream", form_page.text)
-            self.assertIn("không thể chỉnh sửa", form_page.text)
-
-            # 2. Viewer creates a pending order on YouTube Live -> AI reply sends direct /confirm/{order_id} link
+            # 0. Configure a Google Form URL via Dashboard settings API
+            client.post(
+                "/api/settings/form-url",
+                json={"public_base_url": "https://docs.google.com/forms/d/e/1FAIpQLSeDemoInitial/viewform"},
+            )
+            # 1. Viewer creates a pending order on YouTube Live -> AI reply sends Google Form link
             ord_res = client.post(
                 "/api/plugin/comments",
                 json={
@@ -971,9 +970,9 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             order_id = ord_res["auto_order"]["order_id"]
             self.assertEqual(ord_res["auto_order"]["status"], "pending")
-            self.assertIn(f"/confirm/{order_id}", ord_res["answer_draft"]["answer"])
+            self.assertIn("docs.google.com/forms", ord_res["answer_draft"]["answer"])
 
-            # 3. Lookup by order_id works, masks handle, and shows is_locked=False while pending
+            # 2. Lookup by order_id works, masks handle, and shows is_locked=False while pending
             lookup_res = client.get(f"/api/orders/{order_id}/public")
             self.assertEqual(lookup_res.status_code, 200)
             self.assertTrue(lookup_res.json()["found"])
@@ -981,9 +980,9 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertFalse(lookup_res.json()["order"]["is_locked"])
             self.assertIn("***", lookup_res.json()["order"]["customer_handle"])
 
-            # 3b. Missing/invalid phone or address is REJECTED with 422 (only phone & shipping_address are required)
+            # 3. Missing/invalid phone is REJECTED with 422
             bad_phone_res = client.post(
-                "/api/orders/confirm",
+                "/api/webhooks/google-form/confirm-order",
                 json={
                     "order_id": order_id,
                     "phone": "123456",
@@ -993,7 +992,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(bad_phone_res.status_code, 422)
             self.assertEqual(bad_phone_res.json()["detail"]["code"], "invalid_phone")
 
-            # 4. Customer confirms via built-in web form with ONLY phone & address (no email required) & updates quantity 1 -> 3 (Freeship >= $30)
+            # 4. Customer confirms via Google Form webhook with phone & address & updates quantity 1 -> 3 (Freeship >= $30)
             prods_before = {
                 p["product_id"]: p["stock_quantity"]
                 for p in client.get("/api/store/products").json()["items"]
@@ -1001,7 +1000,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             lipstick_stock_after_initial_order = prods_before["SYN-PROD-008"]
 
             confirm_res = client.post(
-                "/api/orders/confirm",
+                "/api/webhooks/google-form/confirm-order",
                 json={
                     "order_id": f"#{order_id}",
                     "customer_name": "Minh Duy Hoang",
@@ -1014,7 +1013,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(confirm_res.status_code, 200)
             conf_data = confirm_res.json()
             self.assertTrue(conf_data["confirmed"])
-            self.assertEqual(conf_data["source"], "web_form")
+            self.assertEqual(conf_data["source"], "google_form")
             self.assertEqual(conf_data["order"]["status"], "confirmed")
             self.assertEqual(conf_data["order"]["payment_status"], "cod")
             self.assertTrue(conf_data["order"]["is_locked"])
@@ -1036,15 +1035,14 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 lipstick_stock_after_initial_order - 2,
             )
 
-            # 4a. Once confirmed, revisiting link shows is_locked=True (with masked PII) and repeat POST returns 409 Conflict
+            # 4a. Once confirmed, revisiting lookup shows is_locked=True (with masked PII) and repeat POST without allow_address_change returns 409
             revisit_lookup = client.get(f"/api/orders/{order_id}/public").json()["order"]
             self.assertTrue(revisit_lookup["is_locked"])
             self.assertNotIn("0912345678", revisit_lookup["shipping_address"])
             repeat_res = client.post(
-                "/api/orders/confirm",
+                "/api/webhooks/google-form/confirm-order",
                 json={
                     "order_id": order_id,
-                    "customer_email": "formbuyer1@gmail.com",
                     "phone": "0999888777",
                     "shipping_address": "999 Hack Street, HCM",
                     "quantity": 5,
@@ -1053,7 +1051,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(repeat_res.status_code, 409)
             self.assertEqual(repeat_res.json()["detail"]["code"], "order_already_confirmed")
 
-            # 4b. Exceeding live stock on form quantity update returns 409 Conflict
+            # 4b. Exceeding live stock on quantity update returns 409 Conflict
             overstock_ord = client.post(
                 "/api/plugin/comments",
                 json={
@@ -1066,10 +1064,9 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             over_id = overstock_ord["auto_order"]["order_id"]
             over_res = client.post(
-                "/api/orders/confirm",
+                "/api/webhooks/google-form/confirm-order",
                 json={
                     "order_id": over_id,
-                    "customer_email": "overstockbuyer@gmail.com",
                     "phone": "0912345678",
                     "shipping_address": "123 Nguyen Hue Q1",
                     "quantity": 20,  # Kettle has only 7 stock total
@@ -1077,10 +1074,12 @@ class LivestreamEndToEndTests(unittest.TestCase):
             )
             self.assertEqual(over_res.status_code, 409)
 
-            # 5. Update Public Form URL setting & verify Google Form webhook confirms by @handle + matching email
+            # 5. Update Google Form URL setting (with prefill placeholder) & verify Google Form webhook confirms by @handle
             set_url_res = client.post(
                 "/api/settings/form-url",
-                json={"public_base_url": "https://demo-shop.trycloudflare.com"},
+                json={
+                    "public_base_url": "https://docs.google.com/forms/d/e/1FAIpQLSeDemoLive/viewform?usp=pp_url&entry.1={order_id}"
+                },
             )
             self.assertEqual(set_url_res.status_code, 200)
             ord2_res = client.post(
@@ -1095,7 +1094,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             order2_id = ord2_res["auto_order"]["order_id"]
             self.assertIn(
-                f"https://demo-shop.trycloudflare.com/confirm/{order2_id}",
+                f"https://docs.google.com/forms/d/e/1FAIpQLSeDemoLive/viewform?usp=pp_url&entry.1={order2_id}",
                 ord2_res["answer_draft"]["answer"],
             )
 
@@ -1103,7 +1102,6 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 "/api/webhooks/google-form/confirm-order",
                 json={
                     "customer_handle": "GFormViewer",
-                    "customer_email": "gformviewer@gmail.com",
                     "phone": "0988.777.666",
                     "shipping_address": "45 Cau Giay, Ha Noi",
                     "extra_google_form_timestamp": "2026-12-01 11:00:00",
@@ -1120,17 +1118,16 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 "45 Cau Giay, Ha Noi (Phone: 0988777666)",
             )
 
-            # 6. Cancelled order cannot be confirmed via form (returns 409)
+            # 6. Cancelled order cannot be confirmed via Google Form (returns 409)
             cancel_res = client.post(
                 f"/api/store/orders/{order2_id}/status",
                 json={"status": "cancelled"},
             )
             self.assertEqual(cancel_res.status_code, 200)
             conflict_res = client.post(
-                "/api/orders/confirm",
+                "/api/webhooks/google-form/confirm-order",
                 json={
                     "order_id": order2_id,
-                    "customer_email": "gformviewer@gmail.com",
                     "phone": "0988777666",
                     "shipping_address": "45 Cau Giay, Ha Noi",
                 },
@@ -1192,7 +1189,8 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertTrue(discount_res["incident_logged"])
             self.assertIn("$30.00", discount_res["answer_draft"]["answer"])
 
-            # 3. Lane 3 (Silent Drop): profanity / prompt injection -> ZERO reply
+            # 3. Lane 3 (Silent Drop): spam/profanity filtering is delegated to YouTube Live,
+            # while prompt injection and unrelated chatter still receive ZERO reply (silent_drop).
             spam_res = client.post(
                 "/api/plugin/comments",
                 json={
@@ -1204,7 +1202,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 },
             ).json()
             self.assertEqual(spam_res["action_lane"], "silent_drop")
-            self.assertEqual(spam_res["moderation_status"], "blocked")
+            self.assertEqual(spam_res["moderation_status"], "allowed")
             self.assertIsNone(spam_res["answer_draft"])
 
             inj_res = client.post(
@@ -1311,7 +1309,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertAlmostEqual(m2["auto_order"]["shipping_fee"], 0.0, places=2)
             self.assertIn("dồn thêm", m2["answer_draft"]["answer"].lower())
 
-            # 5. Returning Customer Auto-Confirm (after confirming 1st order via /confirm & shipping it)
+            # 5. Returning Customer Auto-Confirm + Address Change via Google Form webhook
             ret1 = client.post(
                 "/api/plugin/comments",
                 json={
@@ -1324,10 +1322,10 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             ret1_id = ret1["auto_order"]["order_id"]
             c_res = client.post(
-                "/api/orders/confirm",
+                "/api/webhooks/google-form/confirm-order",
                 json={
                     "order_id": ret1_id,
-                    "customer_email": "repeatvip@gmail.com",
+                    "verify_handle": "@RepeatVip",
                     "phone": "0912345678",
                     "shipping_address": "88 Dong Khoi, Q1, HCM",
                 },
@@ -1346,43 +1344,27 @@ class LivestreamEndToEndTests(unittest.TestCase):
                     "timestamp": 1791569225000,
                 },
             ).json()
-            self.assertNotEqual(ret2["auto_order"]["order_id"], ret1_id)
+            ret2_id = ret2["auto_order"]["order_id"]
+            self.assertNotEqual(ret2_id, ret1_id)
             self.assertEqual(ret2["auto_order"]["status"], "confirmed")
             self.assertEqual(ret2["auto_order"]["payment_status"], "cod")
             self.assertIn("88 Dong Khoi, Q1, HCM (Phone: 0912345678)", ret2["auto_order"]["shipping_address"])
             self.assertIn("***678", ret2["answer_draft"]["answer"])
 
-            # 5b. Tier 2 OBS QR SVG + Overlay & Tier 3 Zalo Mini App webhook
-            qr_svg_res = client.get("/api/orders/qr.svg")
-            self.assertEqual(qr_svg_res.status_code, 200)
-            self.assertIn("<svg", qr_svg_res.text)
-            obs_qr_res = client.get("/obs-qr")
-            self.assertEqual(obs_qr_res.status_code, 200)
-            self.assertIn("QUÉT QR XÁC NHẬN ĐƠN COD", obs_qr_res.text)
-
-            zalo_ord = client.post(
-                "/api/plugin/comments",
+            # Returning customer CAN change shipping address on the new order via Google Form webhook
+            chg_res = client.post(
+                "/api/webhooks/google-form/confirm-order",
                 json={
-                    "id": "zalo-ord-1",
-                    "sender": "@ZaloBuyer",
-                    "text": "mua 1 cốc sứ",
-                    "authorType": "viewer",
-                    "timestamp": 1791569227000,
-                },
-            ).json()
-            zalo_ord_id = zalo_ord["auto_order"]["order_id"]
-            zalo_confirm = client.post(
-                "/api/webhooks/zalo/confirm-order",
-                json={
-                    "order_id": zalo_ord_id,
-                    "customer_email": "zalobuyer@gmail.com",
-                    "phone": "0987654321",
-                    "shipping_address": "12 Le Loi, Q1, HCM",
+                    "order_id": ret2_id,
+                    "verify_handle": "@RepeatVip",
+                    "allow_address_change": True,
+                    "save_as_default": False,
+                    "phone": "0988111222",
+                    "shipping_address": "55 Vo Van Tan, Q3, HCM",
                 },
             )
-            self.assertEqual(zalo_confirm.status_code, 200)
-            self.assertEqual(zalo_confirm.json()["source"], "zalo_miniapp")
-            self.assertEqual(zalo_confirm.json()["order"]["status"], "confirmed")
+            self.assertEqual(chg_res.status_code, 200)
+            self.assertIn("55 Vo Van Tan, Q3, HCM (Phone: 0988111222)", chg_res.json()["order"]["shipping_address"])
 
             # 6. Auto-Expiry of stale pending order restores inventory
             prods_before_exp = {

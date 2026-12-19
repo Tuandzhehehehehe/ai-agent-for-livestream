@@ -156,18 +156,21 @@ class FormUrlSettingsRequest(BaseModel):
 
 
 class OrderConfirmFormRequest(BaseModel):
-    """Customer order confirmation submitted via built-in /confirm form or Google Form webhook."""
+    """Customer order confirmation submitted via Google Form webhook."""
 
     model_config = ConfigDict(extra="ignore")
 
     order_id: str | None = Field(default=None, max_length=128)
     customer_handle: str | None = Field(default=None, max_length=256)
     customer_email: str | None = Field(default=None, max_length=256)
-    google_id_token: str | None = Field(default=None, max_length=4096)
     customer_name: str | None = Field(default=None, max_length=256)
     phone: str = Field(min_length=6, max_length=64)
     shipping_address: str = Field(min_length=4, max_length=500)
     note: str | None = Field(default=None, max_length=500)
     quantity: int | None = Field(default=None, ge=1, le=20)
     item_quantities: dict[str, int] | None = None
-    source: Literal["web_form", "google_form", "zalo_miniapp"] | None = None
+    confirm_token: str | None = Field(default=None, max_length=128)
+    verify_handle: str | None = Field(default=None, max_length=256)
+    allow_address_change: bool = Field(default=False)
+    save_as_default: bool = Field(default=True)
+    source: Literal["google_form"] | None = None

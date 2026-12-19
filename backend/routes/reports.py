@@ -62,6 +62,7 @@ def build_reports_router(rt: AppRuntime) -> APIRouter:
         start_date: str | None = Query(default=None),
         end_date: str | None = Query(default=None),
         session_id_filter: str | None = Query(default=None, alias="session_id"),
+        status_filter: str | None = Query(default=None, alias="status"),
     ) -> Response:
         report = await _compute_report(
             date_range=date_range,
@@ -69,10 +70,14 @@ def build_reports_router(rt: AppRuntime) -> APIRouter:
             end_date=end_date,
             session_id_filter=session_id_filter,
         )
+        clean_status = (status_filter or "").strip().lower()
+        suffix = f"_{clean_status}" if clean_status and clean_status != "all" else ""
         return Response(
-            content=export_cod_orders_csv(report),
+            content=export_cod_orders_csv(report, status_filter=clean_status or None),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": 'attachment; filename="tpos_cod_orders.csv"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="tpos_cod_orders{suffix}.csv"'
+            },
         )
 
     @router.get("/api/reports/tpos/export/product-revenue.csv")
