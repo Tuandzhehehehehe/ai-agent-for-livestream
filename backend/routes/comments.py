@@ -158,7 +158,7 @@ def build_comments_router(rt: AppRuntime) -> APIRouter:
         safe_incoming_id = to_safe_id(payload.comment_id)
         for existing in rt.recent_comments:
             if existing.comment_id == safe_incoming_id:
-                return existing
+                return existing.model_copy(update={"is_duplicate": True})
 
         author_type = payload.author_type.casefold()
         if author_type in {"viewer", "member"}:

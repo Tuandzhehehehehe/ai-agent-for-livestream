@@ -121,6 +121,7 @@ class ClassifiedLiveComment(BaseModel):
     answer_draft: AnswerDraftResponse | None = None
     auto_order: dict[str, Any] | None = None
     thread_messages: list[ThreadMessage] = Field(default_factory=list)
+    is_duplicate: bool = False
 
 
 class AgentChatRequest(BaseModel):
@@ -156,21 +157,21 @@ class FormUrlSettingsRequest(BaseModel):
 
 
 class OrderConfirmFormRequest(BaseModel):
-    """Customer order confirmation submitted via Google Form webhook."""
+    """Customer order confirmation submitted via the built-in /confirm web form."""
 
     model_config = ConfigDict(extra="ignore")
 
-    order_id: str | None = Field(default=None, max_length=128)
-    customer_handle: str | None = Field(default=None, max_length=256)
-    customer_email: str | None = Field(default=None, max_length=256)
+    order_id: str = Field(min_length=1, max_length=128)
+    confirm_token: str = Field(min_length=8, max_length=128)
+    verify_handle: str | None = Field(default=None, max_length=256)
+    youtube_access_token: str | None = Field(default=None, max_length=4096)
+    previous_phone: str | None = Field(default=None, max_length=64)
     customer_name: str | None = Field(default=None, max_length=256)
     phone: str = Field(min_length=6, max_length=64)
     shipping_address: str = Field(min_length=4, max_length=500)
     note: str | None = Field(default=None, max_length=500)
     quantity: int | None = Field(default=None, ge=1, le=20)
     item_quantities: dict[str, int] | None = None
-    confirm_token: str | None = Field(default=None, max_length=128)
-    verify_handle: str | None = Field(default=None, max_length=256)
     allow_address_change: bool = Field(default=False)
     save_as_default: bool = Field(default=True)
-    source: Literal["google_form"] | None = None
+    source: Literal["web_form"] | None = None

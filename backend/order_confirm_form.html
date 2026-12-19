@@ -1,0 +1,1142 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xác Nhận Đơn Hàng Livestream (COD)</title>
+  <style>
+    :root {
+      --bg: #f3effb;
+      --card: #ffffff;
+      --accent: #673ab7;
+      --accent-dark: #512da8;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --locked-bg: #f8fafc;
+      --locked-border: #cbd5e1;
+      --ok-bg: #ecfdf5;
+      --ok-border: #10b981;
+      --ok-text: #065f46;
+      --err-bg: #fef2f2;
+      --err-border: #ef4444;
+      --err-text: #991b1b;
+      --warn-bg: #fffbeb;
+      --warn-border: #f59e0b;
+      --warn-text: #92400e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 12px 48px;
+      font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 640px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px 24px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+    .header-card {
+      border-top: 10px solid var(--accent);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+      font-weight: 700;
+      color: #111827;
+    }
+    .subtitle {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .req {
+      color: #dc2626;
+      margin-left: 3px;
+    }
+    .field-label {
+      display: block;
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: #111827;
+    }
+    .field-hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin: -4px 0 10px;
+    }
+    input[type="text"],
+    input[type="tel"],
+    textarea {
+      width: 100%;
+      border: none;
+      border-bottom: 1.5px solid #d1d5db;
+      padding: 8px 2px;
+      font-size: 15px;
+      color: var(--text);
+      background: transparent;
+      outline: none;
+      transition: border-color 0.2s;
+      font-family: inherit;
+    }
+    input:focus,
+    textarea:focus {
+      border-bottom: 2px solid var(--accent);
+    }
+    textarea {
+      resize: vertical;
+      min-height: 54px;
+    }
+    .locked-card {
+      border-left: 4px solid var(--accent);
+      background: #faf7ff;
+    }
+    .locked-card.confirmed {
+      border-left-color: var(--ok-border);
+      background: var(--ok-bg);
+    }
+    .locked-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .locked-note {
+      font-size: 12px;
+      color: #6b7280;
+      margin-top: 2px;
+    }
+    .readonly-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 520px) {
+      .readonly-grid { grid-template-columns: 1fr; }
+    }
+    .readonly-box {
+      background: var(--locked-bg);
+      border: 1px solid var(--locked-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      user-select: text;
+    }
+    .readonly-box-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #64748b;
+      font-weight: 700;
+      margin-bottom: 3px;
+    }
+    .readonly-box-value {
+      font-size: 15px;
+      font-weight: 700;
+      color: #0f172a;
+      word-break: break-word;
+    }
+    .items-readonly {
+      background: var(--locked-bg);
+      border: 1px solid var(--locked-border);
+      border-radius: 8px;
+      padding: 10px 14px;
+    }
+    .items-list {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      font-size: 14px;
+      color: #111827;
+    }
+    .items-list li {
+      margin-bottom: 4px;
+    }
+    .qty-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fafafa;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .qty-prod-name {
+      font-weight: 600;
+      font-size: 14px;
+      color: #111827;
+    }
+    .qty-prod-meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .qty-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .qty-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #111827;
+      font-size: 18px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+    .qty-btn:hover:not(:disabled) {
+      background: #ede9fe;
+      border-color: var(--accent);
+      color: var(--accent-dark);
+    }
+    .qty-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .qty-input {
+      width: 58px !important;
+      text-align: center;
+      border: 1.5px solid #cbd5e1 !important;
+      border-radius: 6px;
+      padding: 5px 4px !important;
+      font-size: 15px;
+      font-weight: 700;
+      background: #ffffff !important;
+    }
+    .total-line {
+      font-weight: 700;
+      font-size: 15px;
+      color: #111827;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .row-lookup {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .row-lookup > div {
+      flex: 1;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 22px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .btn-primary:hover {
+      background: var(--accent-dark);
+    }
+    .btn-secondary {
+      background: #ede9fe;
+      color: var(--accent-dark);
+      padding: 8px 14px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .btn-secondary:hover {
+      background: #ddd6fe;
+    }
+    .btn-youtube {
+      background: #dc2626;
+      color: #ffffff;
+    }
+    .btn-youtube:hover {
+      background: #b91c1c;
+    }
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .badge.confirmed {
+      background: #d1fae5;
+      color: #065f46;
+    }
+    .badge.cancelled {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    .alert {
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert.error {
+      background: var(--err-bg);
+      border: 1px solid var(--err-border);
+      color: var(--err-text);
+    }
+    .alert.success {
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok-text);
+    }
+    .locked-banner {
+      background: var(--ok-bg);
+      border: 1.5px solid var(--ok-border);
+      color: var(--ok-text);
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 14px;
+    }
+    .locked-banner.cancelled {
+      background: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+    .security-card {
+      border-left: 4px solid #dc2626;
+      background: #fff7f7;
+    }
+    .security-card.verified {
+      border-left-color: var(--ok-border);
+      background: var(--ok-bg);
+    }
+    .verified-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #d1fae5;
+      color: #065f46;
+      font-size: 13px;
+      font-weight: 600;
+      margin-top: 8px;
+    }
+    .mode-banner {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+      font-size: 13px;
+    }
+    .footer-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .clear-link {
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 6px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card header-card">
+      <h1>Xác Nhận Đơn Hàng Livestream (COD)</h1>
+      <p class="subtitle">
+        Mở đúng đường link xác nhận từ khung chat livestream (có mã bảo mật <code>?token=...</code>) để xác nhận đơn COD.
+        Sau khi xác nhận, đơn hàng sẽ được khóa để chống chỉnh sửa trái phép.
+      </p>
+    </div>
+
+    <div id="alertBox" class="alert"></div>
+
+    <!-- Lookup section: ONLY shown when opening generic /confirm without an order_id + token -->
+    <div id="lookupSection" class="card">
+      <label class="field-label" for="lookupOrderInput">
+        Tra cứu đơn hàng của bạn
+      </label>
+      <div class="field-hint">
+        Vui lòng mở đúng link xác nhận có mã bảo mật từ chat livestream, hoặc nhập đầy đủ Mã đơn hàng + Mã bảo mật (token).
+      </div>
+      <div class="row-lookup" style="margin-bottom: 12px;">
+        <div>
+          <input id="lookupOrderInput" type="text" placeholder="Mã đơn hàng (VD: ORD-LIVE-0010)" autocomplete="off" />
+        </div>
+        <button id="lookupBtn" type="button" class="btn btn-secondary">Kiểm tra đơn</button>
+      </div>
+      <div>
+        <input id="lookupTokenInput" type="text" placeholder="Mã bảo mật (token trong link xác nhận)" autocomplete="off" />
+      </div>
+    </div>
+
+    <!-- Read-only locked order info card: Order ID & Product Names CANNOT be edited -->
+    <div id="lockedOrderCard" class="card locked-card hidden">
+      <div class="locked-header">
+        <div>
+          <strong style="font-size: 16px; color: #111827;">🔒 Thông tin đơn hàng (Mã đơn &amp; tên hàng không thể chỉnh sửa)</strong>
+          <div class="locked-note">Tổng tiền và phí ship (Freeship đơn từ $30.00) tự động cập nhật theo số lượng bạn chọn</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span id="previewBadge" class="badge">pending</span>
+          <button id="changeOrderBtn" type="button" class="clear-link hidden">Đổi đơn</button>
+        </div>
+      </div>
+
+      <div class="readonly-grid">
+        <div class="readonly-box">
+          <div class="readonly-box-label">Mã đơn hàng (Cố định)</div>
+          <div id="lockedOrderId" class="readonly-box-value">—</div>
+        </div>
+        <div class="readonly-box">
+          <div class="readonly-box-label">Tài khoản đặt hàng (đã ẩn bớt)</div>
+          <div id="lockedHandle" class="readonly-box-value">—</div>
+        </div>
+      </div>
+
+      <div class="items-readonly">
+        <div class="readonly-box-label">Tên sản phẩm đã chốt (Cố định)</div>
+        <ul id="lockedItems" class="items-list"></ul>
+        <div id="lockedTotal" class="total-line"></div>
+      </div>
+      <div id="lockedShippingCurrent" style="font-size: 13px; color: #4b5563; margin-top: 10px;"></div>
+    </div>
+
+    <!-- Shown when order is ALREADY confirmed or cancelled -->
+    <div id="alreadyLockedBanner" class="locked-banner hidden">
+      <strong id="lockedBannerTitle" style="font-size: 16px; display: block; margin-bottom: 4px;">
+        🔒 Đơn hàng này đã được xác nhận và khóa
+      </strong>
+      <div id="lockedBannerDesc" style="font-size: 14px;">
+        Đơn hàng đã hoàn tất xác nhận thông tin giao hàng COD và đã được khóa lại để bảo mật.
+      </div>
+      <div id="changeAddressActionWrap" class="hidden" style="margin-top: 12px;">
+        <button id="openChangeAddressBtn" type="button" class="btn btn-secondary">
+          ✏️ Yêu cầu đổi địa chỉ / SĐT giao hàng
+        </button>
+      </div>
+    </div>
+
+    <!-- Banner shown when switching to secure address change mode -->
+    <div id="addressChangeBanner" class="mode-banner hidden">
+      <strong>✏️ Chế độ đổi địa chỉ giao hàng:</strong>
+      Để chống người lạ sửa đơn (kể cả khi mở tab ẩn danh), bạn cần xác thực chính chủ trước khi cập nhật địa chỉ mới.
+    </div>
+
+    <!-- Customer editable fields -->
+    <form id="confirmForm" class="hidden" autocomplete="on">
+      <!-- YouTube OAuth card (shown when GOOGLE_OAUTH_CLIENT_ID is configured on backend) -->
+      <div id="youtubeOAuthCard" class="card security-card hidden">
+        <label class="field-label">
+          Xác thực chính chủ kênh YouTube <span class="req">*</span>
+        </label>
+        <div class="field-hint">
+          Đăng nhập đúng tài khoản Google/YouTube đã bình luận đặt hàng trên livestream. Hệ thống đối chiếu trực tiếp kênh YouTube từ máy chủ Google.
+        </div>
+        <button id="youtubeSignInBtn" type="button" class="btn btn-youtube">
+          ▶ Đăng nhập &amp; xác thực kênh YouTube
+        </button>
+        <div id="youtubeVerifiedPill" class="verified-pill hidden"></div>
+      </div>
+
+      <!-- Handle verification field (shown when OAuth is not configured) -->
+      <div id="verifyHandleCard" class="card">
+        <label class="field-label" for="verifyHandleInput">
+          Xác minh tên kênh YouTube (@handle) đã đặt hàng <span class="req">*</span>
+        </label>
+        <div class="field-hint">Nhập đúng @handle hoặc tên kênh YouTube bạn đã dùng để bình luận đặt đơn này</div>
+        <input id="verifyHandleInput" name="verify_handle" type="text" placeholder="@tenkenhyoutube" autocomplete="username" />
+      </div>
+
+      <!-- Previous phone verification (ONLY required in address-change mode when OAuth is not configured) -->
+      <div id="previousPhoneCard" class="card security-card hidden">
+        <label class="field-label" for="previousPhoneInput">
+          Xác minh SĐT cũ đã dùng để xác nhận đơn <span class="req">*</span>
+        </label>
+        <div class="field-hint">
+          Nhập chính xác số điện thoại bạn đã đăng ký ở lần xác nhận trước để chứng minh chính chủ (không hiển thị công khai).
+        </div>
+        <input id="previousPhoneInput" name="previous_phone" type="tel" placeholder="Nhập SĐT cũ của đơn này" autocomplete="off" />
+      </div>
+
+      <div id="quantityCard" class="card">
+        <label id="quantityCardLabel" class="field-label">
+          1. Chọn số lượng muốn mua
+        </label>
+        <div id="quantityCardHint" class="field-hint">Bạn có thể tăng/giảm số lượng theo tồn kho thực tế (Freeship cho đơn từ $30.00)</div>
+        <div id="quantityControls"></div>
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="phoneInput">
+          2. Số điện thoại nhận hàng <span class="req">*</span>
+        </label>
+        <div class="field-hint">Shipper sẽ liên hệ số này khi giao hàng COD</div>
+        <input id="phoneInput" name="phone" type="tel" required placeholder="0912345678" autocomplete="tel" />
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="addressInput">
+          3. Địa chỉ giao hàng chi tiết <span class="req">*</span>
+        </label>
+        <div class="field-hint">Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố</div>
+        <textarea id="addressInput" name="shipping_address" autocomplete="street-address" required placeholder="123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh"></textarea>
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="nameInput">
+          4. Họ và tên người nhận (không bắt buộc)
+        </label>
+        <input id="nameInput" name="customer_name" type="text" placeholder="Nguyễn Văn A" autocomplete="name" />
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="noteInput">
+          5. Ghi chú giao hàng (không bắt buộc)
+        </label>
+        <input id="noteInput" name="note" type="text" placeholder="Ví dụ: Giao giờ hành chính, gọi trước khi giao" />
+      </div>
+
+      <div class="footer-actions">
+        <button id="submitBtn" type="submit" class="btn btn-primary">Xác nhận &amp; khóa đơn hàng COD</button>
+        <div style="display: flex; gap: 10px; align-items: center;">
+          <button id="cancelChangeAddressBtn" type="button" class="clear-link hidden">Quay lại</button>
+          <button id="resetBtn" type="button" class="clear-link">Xóa thông tin đã nhập</button>
+        </div>
+      </div>
+    </form>
+
+    <div id="successCard" class="card locked-card confirmed hidden">
+      <h2 id="successTitle" style="margin: 0 0 8px; color: #065f46; font-size: 20px;">🔒 Đơn hàng đã được xác nhận &amp; khóa thành công!</h2>
+      <p style="margin: 0 0 12px; font-size: 14px; color: #047857;">
+        Thông tin đơn hàng đã được lưu và khóa lại để ngăn người khác truy cập hoặc sửa đổi. Shop sẽ giao hàng COD đúng theo thông tin bên dưới.
+      </p>
+      <div id="successDetails" style="font-size: 14px; color: #1f2937;"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const alertBox = document.getElementById('alertBox');
+      const lookupSection = document.getElementById('lookupSection');
+      const lookupOrderInput = document.getElementById('lookupOrderInput');
+      const lookupTokenInput = document.getElementById('lookupTokenInput');
+      const lookupBtn = document.getElementById('lookupBtn');
+
+      const lockedOrderCard = document.getElementById('lockedOrderCard');
+      const previewBadge = document.getElementById('previewBadge');
+      const changeOrderBtn = document.getElementById('changeOrderBtn');
+      const lockedOrderIdEl = document.getElementById('lockedOrderId');
+      const lockedHandleEl = document.getElementById('lockedHandle');
+      const lockedItemsEl = document.getElementById('lockedItems');
+      const lockedTotalEl = document.getElementById('lockedTotal');
+      const lockedShippingCurrentEl = document.getElementById('lockedShippingCurrent');
+
+      const alreadyLockedBanner = document.getElementById('alreadyLockedBanner');
+      const lockedBannerTitle = document.getElementById('lockedBannerTitle');
+      const lockedBannerDesc = document.getElementById('lockedBannerDesc');
+      const changeAddressActionWrap = document.getElementById('changeAddressActionWrap');
+      const openChangeAddressBtn = document.getElementById('openChangeAddressBtn');
+      const addressChangeBanner = document.getElementById('addressChangeBanner');
+
+      const form = document.getElementById('confirmForm');
+      const youtubeOAuthCard = document.getElementById('youtubeOAuthCard');
+      const youtubeSignInBtn = document.getElementById('youtubeSignInBtn');
+      const youtubeVerifiedPill = document.getElementById('youtubeVerifiedPill');
+      const verifyHandleCard = document.getElementById('verifyHandleCard');
+      const verifyHandleInput = document.getElementById('verifyHandleInput');
+      const previousPhoneCard = document.getElementById('previousPhoneCard');
+      const previousPhoneInput = document.getElementById('previousPhoneInput');
+      const quantityCard = document.getElementById('quantityCard');
+      const quantityCardLabel = document.getElementById('quantityCardLabel');
+      const quantityCardHint = document.getElementById('quantityCardHint');
+      const quantityControlsEl = document.getElementById('quantityControls');
+      const nameInput = document.getElementById('nameInput');
+      const phoneInput = document.getElementById('phoneInput');
+      const addressInput = document.getElementById('addressInput');
+      const noteInput = document.getElementById('noteInput');
+      const submitBtn = document.getElementById('submitBtn');
+      const cancelChangeAddressBtn = document.getElementById('cancelChangeAddressBtn');
+      const resetBtn = document.getElementById('resetBtn');
+
+      const successCard = document.getElementById('successCard');
+      const successTitle = document.getElementById('successTitle');
+      const successDetails = document.getElementById('successDetails');
+
+      let lockedOrder = null;
+      let activeConfirmToken = '';
+      let isUrlLocked = false;
+      let isAddressChangeMode = false;
+      let selectedQuantities = {};
+
+      let requireYoutubeOAuth = false;
+      let youtubeOAuthClientId = '';
+      let youtubeAccessToken = '';
+      let youtubeTokenClient = null;
+
+      const STORAGE_KEY = 'ls_confirm_buyer_profile_v1';
+
+      function loadSavedBuyerProfile() {
+        try {
+          const raw = window.localStorage?.getItem(STORAGE_KEY);
+          if (!raw) return;
+          const prof = JSON.parse(raw);
+          if (prof.name && !nameInput.value) nameInput.value = prof.name;
+          if (prof.phone && !phoneInput.value) phoneInput.value = prof.phone;
+          if (prof.address && !addressInput.value) addressInput.value = prof.address;
+        } catch (_) {}
+      }
+
+      function saveBuyerProfile() {
+        try {
+          window.localStorage?.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              name: nameInput.value.trim(),
+              phone: phoneInput.value.trim(),
+              address: addressInput.value.trim()
+            })
+          );
+        } catch (_) {}
+      }
+
+      function showAlert(type, message) {
+        alertBox.className = 'alert show ' + type;
+        alertBox.textContent = message;
+      }
+
+      function clearAlert() {
+        alertBox.className = 'alert';
+        alertBox.textContent = '';
+      }
+
+      function syncSecurityFieldsUI() {
+        if (requireYoutubeOAuth) {
+          youtubeOAuthCard.classList.remove('hidden');
+          verifyHandleCard.classList.add('hidden');
+          verifyHandleInput.required = false;
+          previousPhoneCard.classList.add('hidden');
+          previousPhoneInput.required = false;
+        } else {
+          youtubeOAuthCard.classList.add('hidden');
+          verifyHandleCard.classList.remove('hidden');
+          verifyHandleInput.required = true;
+          if (isAddressChangeMode) {
+            previousPhoneCard.classList.remove('hidden');
+            previousPhoneInput.required = true;
+          } else {
+            previousPhoneCard.classList.add('hidden');
+            previousPhoneInput.required = false;
+          }
+        }
+      }
+
+      async function initYoutubeOAuthIfConfigured() {
+        try {
+          const res = await fetch('/api/orders/public-config');
+          if (!res.ok) return;
+          const cfg = await res.json();
+          youtubeOAuthClientId = (cfg.youtube_oauth_client_id || '').trim();
+          requireYoutubeOAuth = Boolean(cfg.require_youtube_oauth && youtubeOAuthClientId);
+          syncSecurityFieldsUI();
+          if (!requireYoutubeOAuth) return;
+
+          const script = document.createElement('script');
+          script.src = 'https://accounts.google.com/gsi/client';
+          script.async = true;
+          script.defer = true;
+          script.onload = () => {
+            if (!window.google?.accounts?.oauth2) return;
+            youtubeTokenClient = window.google.accounts.oauth2.initTokenClient({
+              client_id: youtubeOAuthClientId,
+              scope: 'https://www.googleapis.com/auth/youtube.readonly',
+              callback: async (tokenResponse) => {
+                if (tokenResponse?.error || !tokenResponse?.access_token) {
+                  showAlert('error', 'Xác thực tài khoản YouTube không thành công. Vui lòng thử lại.');
+                  return;
+                }
+                youtubeAccessToken = tokenResponse.access_token;
+                youtubeOAuthCard.classList.add('verified');
+                youtubeVerifiedPill.textContent = '✓ Đã đăng nhập tài khoản YouTube (sẽ đối chiếu khi gửi)';
+                youtubeVerifiedPill.classList.remove('hidden');
+                clearAlert();
+              }
+            });
+          };
+          document.head.appendChild(script);
+        } catch (_) {}
+      }
+
+      youtubeSignInBtn.addEventListener('click', () => {
+        clearAlert();
+        if (!youtubeTokenClient) {
+          showAlert('error', 'Đang tải thư viện xác thực Google/YouTube, vui lòng thử lại sau giây lát.');
+          return;
+        }
+        youtubeTokenClient.requestAccessToken({ prompt: 'select_account' });
+      });
+
+      function updateLiveTotals() {
+        if (!lockedOrder) return;
+        let subtotal = 0;
+        lockedItemsEl.innerHTML = '';
+        (lockedOrder.items || []).forEach((it) => {
+          const qty = Number(selectedQuantities[it.product_id] ?? it.quantity ?? 1);
+          const lineTotal = Number(it.unit_price) * qty;
+          subtotal += lineTotal;
+          const li = document.createElement('li');
+          li.textContent =
+            it.product_name +
+            ' — SL: ' +
+            qty +
+            ' ($' +
+            lineTotal.toFixed(2) +
+            ')';
+          lockedItemsEl.appendChild(li);
+        });
+        const shippingFee = subtotal >= 30.0 ? 0.0 : 4.99;
+        const grandTotal = subtotal + shippingFee;
+        const shipLabel =
+          shippingFee === 0
+            ? 'Freeship 🎉'
+            : 'Phí ship: $' + shippingFee.toFixed(2);
+        lockedTotalEl.innerHTML = '';
+        const leftSpan = document.createElement('span');
+        leftSpan.textContent = 'Tổng thanh toán COD (' + shipLabel + ')';
+        const rightSpan = document.createElement('span');
+        rightSpan.style.color = '#512da8';
+        rightSpan.textContent = '$' + grandTotal.toFixed(2);
+        lockedTotalEl.append(leftSpan, rightSpan);
+      }
+
+      function renderQuantityControls(order) {
+        quantityControlsEl.innerHTML = '';
+        if (order.all_quantities_locked) {
+          quantityCardLabel.textContent = '1. Số lượng đã chốt trên livestream (Đã khóa)';
+          quantityCardHint.textContent =
+            'Bạn đã nhắn rõ số lượng khi đặt hàng trên livechat nên trường số lượng được khóa cố định để khớp với tồn kho đã giữ.';
+        } else {
+          quantityCardLabel.textContent = '1. Chọn số lượng muốn mua';
+          quantityCardHint.textContent =
+            'Bạn có thể tăng/giảm số lượng theo tồn kho thực tế (Freeship cho đơn từ $30.00)';
+        }
+
+        (order.items || []).forEach((it) => {
+          const pid = it.product_id;
+          const isQtyLocked = Boolean(it.quantity_locked);
+          const maxQty = Math.max(1, Number(it.max_quantity || 20));
+          const currentQty = Math.min(maxQty, Math.max(1, Number(selectedQuantities[pid] ?? it.quantity ?? 1)));
+          selectedQuantities[pid] = currentQty;
+
+          const row = document.createElement('div');
+          row.className = 'qty-row';
+
+          const info = document.createElement('div');
+          const nameDiv = document.createElement('div');
+          nameDiv.className = 'qty-prod-name';
+          nameDiv.textContent = it.product_name;
+          const metaDiv = document.createElement('div');
+          metaDiv.className = 'qty-prod-meta';
+          metaDiv.textContent = isQtyLocked
+            ? 'Đơn giá: $' + Number(it.unit_price).toFixed(2) + ' • Số lượng cố định theo bình luận livechat'
+            : 'Đơn giá: $' + Number(it.unit_price).toFixed(2) + ' • Tối đa: ' + maxQty + ' sản phẩm';
+          info.append(nameDiv, metaDiv);
+
+          if (isQtyLocked) {
+            const lockedPill = document.createElement('span');
+            lockedPill.className = 'badge';
+            lockedPill.style.background = '#ede9fe';
+            lockedPill.style.color = '#512da8';
+            lockedPill.textContent = '🔒 SL: ' + currentQty + ' (Đã khóa)';
+            row.append(info, lockedPill);
+            quantityControlsEl.appendChild(row);
+            return;
+          }
+
+          const stepper = document.createElement('div');
+          stepper.className = 'qty-stepper';
+
+          const minusBtn = document.createElement('button');
+          minusBtn.type = 'button';
+          minusBtn.className = 'qty-btn';
+          minusBtn.setAttribute('aria-label', 'Giảm số lượng');
+          minusBtn.textContent = '−';
+
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.className = 'qty-input';
+          input.min = '1';
+          input.max = String(maxQty);
+          input.value = String(currentQty);
+
+          const plusBtn = document.createElement('button');
+          plusBtn.type = 'button';
+          plusBtn.className = 'qty-btn';
+          plusBtn.setAttribute('aria-label', 'Tăng số lượng');
+          plusBtn.textContent = '+';
+
+          const syncQty = (nextVal) => {
+            const clamped = Math.min(maxQty, Math.max(1, Math.floor(Number(nextVal) || 1)));
+            selectedQuantities[pid] = clamped;
+            input.value = String(clamped);
+            minusBtn.disabled = clamped <= 1;
+            plusBtn.disabled = clamped >= maxQty;
+            updateLiveTotals();
+          };
+
+          minusBtn.addEventListener('click', () => syncQty(selectedQuantities[pid] - 1));
+          plusBtn.addEventListener('click', () => syncQty(selectedQuantities[pid] + 1));
+          input.addEventListener('change', () => syncQty(input.value));
+          input.addEventListener('input', () => {
+            const parsed = parseInt(input.value, 10);
+            if (!isNaN(parsed) && parsed >= 1 && parsed <= maxQty) {
+              selectedQuantities[pid] = parsed;
+              minusBtn.disabled = parsed <= 1;
+              plusBtn.disabled = parsed >= maxQty;
+              updateLiveTotals();
+            }
+          });
+
+          minusBtn.disabled = currentQty <= 1;
+          plusBtn.disabled = currentQty >= maxQty;
+
+          stepper.append(minusBtn, input, plusBtn);
+          row.append(info, stepper);
+          quantityControlsEl.appendChild(row);
+        });
+      }
+
+      function enterAddressChangeMode() {
+        if (!lockedOrder || !lockedOrder.can_change_address) return;
+        isAddressChangeMode = true;
+        clearAlert();
+        alreadyLockedBanner.classList.add('hidden');
+        successCard.classList.add('hidden');
+        addressChangeBanner.classList.remove('hidden');
+        quantityCard.classList.add('hidden');
+        cancelChangeAddressBtn.classList.remove('hidden');
+        submitBtn.textContent = 'Cập nhật địa chỉ giao hàng mới';
+        syncSecurityFieldsUI();
+        form.classList.remove('hidden');
+      }
+
+      function exitAddressChangeMode() {
+        isAddressChangeMode = false;
+        addressChangeBanner.classList.add('hidden');
+        quantityCard.classList.remove('hidden');
+        cancelChangeAddressBtn.classList.add('hidden');
+        submitBtn.textContent = 'Xác nhận & khóa đơn hàng COD';
+        syncSecurityFieldsUI();
+        if (lockedOrder) renderLockedOrder(lockedOrder, false);
+      }
+
+      function renderLockedOrder(order, justConfirmed) {
+        lockedOrder = order;
+        if (!order) {
+          lockedOrderCard.classList.add('hidden');
+          form.classList.add('hidden');
+          alreadyLockedBanner.classList.add('hidden');
+          addressChangeBanner.classList.add('hidden');
+          if (!isUrlLocked) lookupSection.classList.remove('hidden');
+          return;
+        }
+
+        selectedQuantities = {};
+        (order.items || []).forEach((it) => {
+          selectedQuantities[it.product_id] = Number(it.quantity || 1);
+        });
+
+        lookupSection.classList.add('hidden');
+        lockedOrderCard.classList.remove('hidden');
+        lockedOrderCard.classList.toggle('confirmed', order.status === 'confirmed');
+        changeOrderBtn.classList.toggle('hidden', isUrlLocked);
+
+        lockedOrderIdEl.textContent = '#' + order.order_id;
+        lockedHandleEl.textContent = order.customer_handle || order.customer_name || '—';
+        previewBadge.textContent = order.status + ' / ' + order.payment_status;
+        previewBadge.className =
+          'badge ' +
+          (order.status === 'confirmed'
+            ? 'confirmed'
+            : order.status === 'cancelled'
+              ? 'cancelled'
+              : '');
+
+        updateLiveTotals();
+        lockedShippingCurrentEl.textContent =
+          'Thông tin giao hàng: ' + (order.shipping_address || 'Đang chờ khách hàng xác nhận');
+
+        if (order.is_locked && !justConfirmed) {
+          form.classList.add('hidden');
+          successCard.classList.add('hidden');
+          addressChangeBanner.classList.add('hidden');
+          alreadyLockedBanner.classList.remove('hidden');
+          if (order.status === 'cancelled') {
+            alreadyLockedBanner.classList.add('cancelled');
+            changeAddressActionWrap.classList.add('hidden');
+            lockedBannerTitle.textContent = '⛔ Đơn hàng #' + order.order_id + ' đã bị hủy';
+            lockedBannerDesc.textContent = 'Đơn hàng này đã bị hủy và khóa lại nên không thể xác nhận.';
+          } else {
+            alreadyLockedBanner.classList.remove('cancelled');
+            lockedBannerTitle.textContent = '🔒 Đơn hàng #' + order.order_id + ' đã được xác nhận & khóa';
+            lockedBannerDesc.textContent = order.can_change_address
+              ? 'Đơn hàng đã xác nhận COD và đã khóa để bảo mật. Nếu bạn là chính chủ muốn đổi địa chỉ giao hàng trước khi shop đóng gói, bấm nút bên dưới.'
+              : 'Đơn hàng đang ở trạng thái xử lý/vận chuyển nên không thể chỉnh sửa từ đường link này.';
+            changeAddressActionWrap.classList.toggle('hidden', !order.can_change_address);
+          }
+        } else if (!justConfirmed) {
+          isAddressChangeMode = false;
+          alreadyLockedBanner.classList.add('hidden');
+          addressChangeBanner.classList.add('hidden');
+          quantityCard.classList.remove('hidden');
+          cancelChangeAddressBtn.classList.add('hidden');
+          submitBtn.textContent = 'Xác nhận & khóa đơn hàng COD';
+          renderQuantityControls(order);
+          syncSecurityFieldsUI();
+          form.classList.remove('hidden');
+        }
+      }
+
+      async function lookupOrder(oidOverride, tokenOverride, silent, autoOpenChangeAddress) {
+        const oid = String(oidOverride ?? lookupOrderInput.value).trim().replace(/^#+/, '');
+        const token = String(tokenOverride ?? lookupTokenInput.value).trim();
+        if (!oid || !token) {
+          if (!silent) {
+            showAlert('error', 'Vui lòng mở đúng link xác nhận có mã bảo mật (?token=...) hoặc nhập đủ Mã đơn hàng và Mã bảo mật.');
+          }
+          return;
+        }
+        clearAlert();
+        lookupBtn.disabled = true;
+        try {
+          const qs = new URLSearchParams();
+          qs.set('order_id', oid);
+          qs.set('token', token);
+          qs.set('from_web', 'true');
+          const res = await fetch('/api/orders/lookup?' + qs.toString());
+          const data = await res.json();
+          if (!res.ok) {
+            renderLockedOrder(null, false);
+            showAlert('error', data?.detail?.message || 'Không tìm thấy đơn hàng hoặc mã bảo mật không hợp lệ.');
+            return;
+          }
+          activeConfirmToken = token;
+          renderLockedOrder(data.order, false);
+          if (autoOpenChangeAddress && data.order?.can_change_address) {
+            enterAddressChangeMode();
+          }
+        } catch (_) {
+          if (!silent) showAlert('error', 'Không thể kết nối tới máy chủ để kiểm tra đơn hàng.');
+        } finally {
+          lookupBtn.disabled = false;
+        }
+      }
+
+      lookupBtn.addEventListener('click', () => lookupOrder(null, null, false, false));
+      lookupOrderInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          lookupOrder(null, null, false, false);
+        }
+      });
+      lookupTokenInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          lookupOrder(null, null, false, false);
+        }
+      });
+
+      openChangeAddressBtn.addEventListener('click', enterAddressChangeMode);
+      cancelChangeAddressBtn.addEventListener('click', exitAddressChangeMode);
+
+      changeOrderBtn.addEventListener('click', () => {
+        if (isUrlLocked) return;
+        lockedOrder = null;
+        activeConfirmToken = '';
+        isAddressChangeMode = false;
+        clearAlert();
+        lockedOrderCard.classList.add('hidden');
+        alreadyLockedBanner.classList.add('hidden');
+        addressChangeBanner.classList.add('hidden');
+        form.classList.add('hidden');
+        successCard.classList.add('hidden');
+        lookupSection.classList.remove('hidden');
+      });
+
+      resetBtn.addEventListener('click', () => {
+        try {
+          window.localStorage?.removeItem(STORAGE_KEY);
+        } catch (_) {}
+        form.reset();
+        if (lockedOrder && !isAddressChangeMode) {
+          renderQuantityControls(lockedOrder);
+          updateLiveTotals();
+        }
+        clearAlert();
+      });
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        clearAlert();
+
+        if (!lockedOrder || !lockedOrder.order_id || !activeConfirmToken) {
+          showAlert('error', 'Thiếu mã đơn hàng hoặc mã bảo mật. Vui lòng mở lại đúng link xác nhận.');
+          return;
+        }
+
+        if (requireYoutubeOAuth && !youtubeAccessToken) {
+          showAlert('error', 'Vui lòng bấm "Đăng nhập & xác thực kênh YouTube" trước khi gửi.');
+          return;
+        }
+
+        const payload = {
+          order_id: lockedOrder.order_id,
+          confirm_token: activeConfirmToken,
+          verify_handle: requireYoutubeOAuth ? null : verifyHandleInput.value.trim(),
+          youtube_access_token: requireYoutubeOAuth ? youtubeAccessToken : null,
+          previous_phone: isAddressChangeMode && !requireYoutubeOAuth ? previousPhoneInput.value.trim() : null,
+          allow_address_change: isAddressChangeMode,
+          customer_name: nameInput.value.trim() || null,
+          phone: phoneInput.value.trim(),
+          shipping_address: addressInput.value.trim(),
+          note: noteInput.value.trim() || null,
+          source: 'web_form'
+        };
+
+        if (!isAddressChangeMode) {
+          const itemQuantitiesPayload = {};
+          (lockedOrder.items || []).forEach((it) => {
+            if (!it.quantity_locked) {
+              itemQuantitiesPayload[it.product_id] = Number(selectedQuantities[it.product_id] ?? it.quantity ?? 1);
+            }
+          });
+          if (Object.keys(itemQuantitiesPayload).length > 0) {
+            payload.item_quantities = itemQuantitiesPayload;
+            if ((lockedOrder.items || []).length === 1) {
+              payload.quantity = itemQuantitiesPayload[lockedOrder.items[0].product_id];
+            }
+          }
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = isAddressChangeMode ? 'Đang cập nhật địa chỉ...' : 'Đang xác nhận & khóa đơn...';
+        try {
+          const res = await fetch('/api/orders/confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            if (res.status === 409 && data?.detail?.code === 'order_already_confirmed') {
+              await lookupOrder(lockedOrder.order_id, activeConfirmToken, true, false);
+            }
+            showAlert('error', data?.detail?.message || 'Không thể xác nhận đơn hàng. Vui lòng kiểm tra lại thông tin.');
+            return;
+          }
+          const ord = data.order;
+          const wasAddrChange = isAddressChangeMode;
+          isAddressChangeMode = false;
+          saveBuyerProfile();
+          renderLockedOrder(ord, true);
+          alreadyLockedBanner.classList.add('hidden');
+          addressChangeBanner.classList.add('hidden');
+          form.classList.add('hidden');
+          successTitle.textContent = wasAddrChange
+            ? '✅ Đã cập nhật địa chỉ giao hàng mới thành công!'
+            : '🔒 Đơn hàng đã được xác nhận & khóa thành công!';
+          successCard.classList.remove('hidden');
+          const itemsStr = (ord.items || []).map((i) => i.product_name + ' x' + i.quantity).join(', ');
+          successDetails.innerHTML = '';
+          [
+            'Mã đơn: #' + ord.order_id + ' (ĐÃ KHÓA)',
+            'Người nhận: ' + ord.customer_name + ' (' + ord.customer_handle + ')',
+            'Sản phẩm & số lượng: ' + itemsStr,
+            'Tổng tiền COD: $' + Number(ord.total_amount).toFixed(2),
+            'Giao đến: ' + ord.shipping_address
+          ].forEach((line) => {
+            const p = document.createElement('div');
+            p.style.marginBottom = '4px';
+            p.textContent = line;
+            successDetails.appendChild(p);
+          });
+        } catch (_) {
+          showAlert('error', 'Lỗi kết nối máy chủ. Vui lòng thử lại.');
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = isAddressChangeMode
+            ? 'Cập nhật địa chỉ giao hàng mới'
+            : 'Xác nhận & khóa đơn hàng COD';
+        }
+      });
+
+      loadSavedBuyerProfile();
+      initYoutubeOAuthIfConfigured();
+
+      const pathParts = window.location.pathname.replace(/\/+$/, '').split('/');
+      const pathOrderId =
+        pathParts.length >= 3 && pathParts[1] === 'confirm'
+          ? decodeURIComponent(pathParts[2])
+          : '';
+      const params = new URLSearchParams(window.location.search);
+      const queryOrderId = params.get('order_id') || '';
+      const queryToken = params.get('token') || '';
+      const queryMode = (params.get('mode') || '').trim().toLowerCase();
+
+      const initialOrderId = (pathOrderId || queryOrderId).trim();
+      if (initialOrderId && queryToken) {
+        isUrlLocked = true;
+        lookupSection.classList.add('hidden');
+        lookupOrder(initialOrderId, queryToken, false, queryMode === 'change_address');
+      } else if (initialOrderId && !queryToken) {
+        lookupOrderInput.value = initialOrderId;
+        showAlert('error', 'Link xác nhận thiếu mã bảo mật (?token=...). Vui lòng mở đúng link từ chat livestream.');
+      }
+    })();
+  </script>
+</body>
+</html>

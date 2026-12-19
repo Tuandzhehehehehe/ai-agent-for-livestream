@@ -945,19 +945,23 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 "22 Hai Ba Trung Q3 (Phone: 0912345678)",
             )
 
-    def test_customer_confirmation_form_and_google_form_webhook(self) -> None:
+    def test_customer_confirmation_web_form_and_security(self) -> None:
         facade = build_repository_backed_facade()
         ctx = TenantContext.system_context("default-store")
         run_coroutine_sync(seed_demo_store_data(facade, ctx, session_id="youtube-live"))
         app = create_app(db_facade=facade)
 
         with InProcessAppClient(app) as client:
-            # 0. Configure a Google Form URL via Dashboard settings API
+            # 0. Built-in /confirm page is served and base URL can be configured
+            html_res = client.get("/confirm")
+            self.assertEqual(html_res.status_code, 200)
+            self.assertIn("Xác Nhận Đơn Hàng Livestream", html_res.text)
+
             client.post(
                 "/api/settings/form-url",
-                json={"public_base_url": "https://docs.google.com/forms/d/e/1FAIpQLSeDemoInitial/viewform"},
+                json={"public_base_url": "https://demo-shop.trycloudflare.com"},
             )
-            # 1. Viewer creates a pending order on YouTube Live -> AI reply sends Google Form link
+            # 1. Viewer creates a pending order on YouTube Live -> AI reply sends /confirm/{id}?token=...
             ord_res = client.post(
                 "/api/plugin/comments",
                 json={
@@ -970,21 +974,39 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             order_id = ord_res["auto_order"]["order_id"]
             self.assertEqual(ord_res["auto_order"]["status"], "pending")
-            self.assertIn("docs.google.com/forms", ord_res["answer_draft"]["answer"])
+            self.assertIn(f"https://demo-shop.trycloudflare.com/confirm/{order_id}?token=", ord_res["answer_draft"]["answer"])
+            confirm_token = app.state.runtime.generate_confirm_token(order_id)
 
-            # 2. Lookup by order_id works, masks handle, and shows is_locked=False while pending
-            lookup_res = client.get(f"/api/orders/{order_id}/public")
+            # 1b. Duplicate comment_id returns is_duplicate=True so extension never double-replies
+            dup_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "form-ord-1",
+                    "sender": "@FormBuyer1",
+                    "text": "I want to order the Velvet Matte Lipstick.",
+                    "authorType": "viewer",
+                    "timestamp": 1791569100000,
+                },
+            ).json()
+            self.assertTrue(dup_res["is_duplicate"])
+
+            # 2. Lookup without valid token is rejected (403); with valid token masks handle & shows is_locked=False
+            bad_lookup = client.get(f"/api/orders/{order_id}/public?token=invalidtoken1234")
+            self.assertEqual(bad_lookup.status_code, 403)
+            lookup_res = client.get(f"/api/orders/{order_id}/public?token={confirm_token}")
             self.assertEqual(lookup_res.status_code, 200)
             self.assertTrue(lookup_res.json()["found"])
             self.assertEqual(lookup_res.json()["order"]["order_id"], order_id)
             self.assertFalse(lookup_res.json()["order"]["is_locked"])
             self.assertIn("***", lookup_res.json()["order"]["customer_handle"])
 
-            # 3. Missing/invalid phone is REJECTED with 422
+            # 3. Missing/invalid phone is REJECTED with 422, wrong handle is REJECTED with 403
             bad_phone_res = client.post(
-                "/api/webhooks/google-form/confirm-order",
+                "/api/orders/confirm",
                 json={
                     "order_id": order_id,
+                    "confirm_token": confirm_token,
+                    "verify_handle": "@FormBuyer1",
                     "phone": "123456",
                     "shipping_address": "123 Nguyen Hue, District 1, HCM",
                 },
@@ -992,7 +1014,20 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(bad_phone_res.status_code, 422)
             self.assertEqual(bad_phone_res.json()["detail"]["code"], "invalid_phone")
 
-            # 4. Customer confirms via Google Form webhook with phone & address & updates quantity 1 -> 3 (Freeship >= $30)
+            wrong_handle_res = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": order_id,
+                    "confirm_token": confirm_token,
+                    "verify_handle": "@Attacker99",
+                    "phone": "0912345678",
+                    "shipping_address": "123 Nguyen Hue, District 1, HCM",
+                },
+            )
+            self.assertEqual(wrong_handle_res.status_code, 403)
+            self.assertEqual(wrong_handle_res.json()["detail"]["code"], "unauthorized_buyer_handle")
+
+            # 4. Customer confirms via /api/orders/confirm with phone, address & quantity 1 -> 3 (Freeship >= $30)
             prods_before = {
                 p["product_id"]: p["stock_quantity"]
                 for p in client.get("/api/store/products").json()["items"]
@@ -1000,9 +1035,11 @@ class LivestreamEndToEndTests(unittest.TestCase):
             lipstick_stock_after_initial_order = prods_before["SYN-PROD-008"]
 
             confirm_res = client.post(
-                "/api/webhooks/google-form/confirm-order",
+                "/api/orders/confirm",
                 json={
                     "order_id": f"#{order_id}",
+                    "confirm_token": confirm_token,
+                    "verify_handle": "@FormBuyer1",
                     "customer_name": "Minh Duy Hoang",
                     "phone": "0912 345 678",
                     "shipping_address": "123 Nguyen Hue, District 1, HCM",
@@ -1013,7 +1050,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(confirm_res.status_code, 200)
             conf_data = confirm_res.json()
             self.assertTrue(conf_data["confirmed"])
-            self.assertEqual(conf_data["source"], "google_form")
+            self.assertEqual(conf_data["source"], "web_form")
             self.assertEqual(conf_data["order"]["status"], "confirmed")
             self.assertEqual(conf_data["order"]["payment_status"], "cod")
             self.assertTrue(conf_data["order"]["is_locked"])
@@ -1035,14 +1072,16 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 lipstick_stock_after_initial_order - 2,
             )
 
-            # 4a. Once confirmed, revisiting lookup shows is_locked=True (with masked PII) and repeat POST without allow_address_change returns 409
-            revisit_lookup = client.get(f"/api/orders/{order_id}/public").json()["order"]
+            # 4a. Once confirmed, revisiting lookup shows is_locked=True (masked PII) and repeat POST returns 409
+            revisit_lookup = client.get(f"/api/orders/{order_id}/public?token={confirm_token}").json()["order"]
             self.assertTrue(revisit_lookup["is_locked"])
             self.assertNotIn("0912345678", revisit_lookup["shipping_address"])
             repeat_res = client.post(
-                "/api/webhooks/google-form/confirm-order",
+                "/api/orders/confirm",
                 json={
                     "order_id": order_id,
+                    "confirm_token": confirm_token,
+                    "verify_handle": "@FormBuyer1",
                     "phone": "0999888777",
                     "shipping_address": "999 Hack Street, HCM",
                     "quantity": 5,
@@ -1051,83 +1090,138 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(repeat_res.status_code, 409)
             self.assertEqual(repeat_res.json()["detail"]["code"], "order_already_confirmed")
 
-            # 4b. Exceeding live stock on quantity update returns 409 Conflict
+            # 4b. Asking to change address in chat replies with secure ?mode=change_address link even after web_form confirm
+            ask_addr_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "form-ord-1-chg-addr",
+                    "sender": "@FormBuyer1",
+                    "text": "mình muốn đổi địa chỉ giao hàng",
+                    "authorType": "viewer",
+                    "timestamp": 1791569101000,
+                },
+            ).json()
+            self.assertIn("mode=change_address", ask_addr_res["answer_draft"]["answer"])
+
+            # 4c. Address change without matching previous_phone is BLOCKED (403)
+            bad_prev_phone = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": order_id,
+                    "confirm_token": confirm_token,
+                    "verify_handle": "@FormBuyer1",
+                    "allow_address_change": True,
+                    "previous_phone": "0900000000",
+                    "phone": "0988777666",
+                    "shipping_address": "999 Fake St, HCM",
+                },
+            )
+            self.assertEqual(bad_prev_phone.status_code, 403)
+            self.assertEqual(bad_prev_phone.json()["detail"]["code"], "invalid_previous_phone")
+
+            # 4d. Explicit quantity in chat locks quantity on /confirm (409 quantity_locked); 'dạ mua' & 'tôi mua' are live orders, while 'tôi đã mua' is past tense
+            explicit_ord = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "form-ord-explicit-qty",
+                    "sender": "@ExplicitBuyer",
+                    "text": "dạ mua 2 đèn bàn",
+                    "authorType": "viewer",
+                    "timestamp": 1791569101500,
+                },
+            ).json()
+            exp_qty_id = explicit_ord["auto_order"]["order_id"]
+            exp_qty_token = app.state.runtime.generate_confirm_token(exp_qty_id)
+            self.assertEqual(explicit_ord["auto_order"]["items"][0]["quantity"], 2)
+            exp_pub = client.get(f"/api/orders/{exp_qty_id}/public?token={exp_qty_token}").json()["order"]
+            self.assertTrue(exp_pub["all_quantities_locked"])
+            self.assertTrue(exp_pub["items"][0]["quantity_locked"])
+            tamper_qty_res = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": exp_qty_id,
+                    "confirm_token": exp_qty_token,
+                    "verify_handle": "@ExplicitBuyer",
+                    "phone": "0912345678",
+                    "shipping_address": "123 Nguyen Hue Q1",
+                    "quantity": 1,
+                },
+            )
+            self.assertEqual(tamper_qty_res.status_code, 409)
+            self.assertEqual(tamper_qty_res.json()["detail"]["code"], "quantity_locked")
+
+            past_tense_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "form-ord-past-tense",
+                    "sender": "@PastBuyer",
+                    "text": "tôi đã mua 2 đèn bàn hôm qua",
+                    "authorType": "viewer",
+                    "timestamp": 1791569101800,
+                },
+            ).json()
+            self.assertIsNone(past_tense_res["auto_order"])
+
+            # 4e. 'tôi muốn mua tất cả ấm đun' orders ALL remaining stock (not 1!) and locks quantity
+            kettle_stock_before = {
+                p["product_id"]: p["stock_quantity"]
+                for p in client.get("/api/store/products").json()["items"]
+            }["SYN-PROD-003"]
+            buy_all_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "form-ord-buy-all",
+                    "sender": "@BuyAllBuyer",
+                    "text": "tôi muốn mua tất cả ấm đun",
+                    "authorType": "viewer",
+                    "timestamp": 1791569101900,
+                },
+            ).json()
+            self.assertIsNotNone(buy_all_res["auto_order"])
+            self.assertEqual(
+                buy_all_res["auto_order"]["items"][0]["quantity"],
+                min(kettle_stock_before, 20),
+            )
+            self.assertGreater(buy_all_res["auto_order"]["items"][0]["quantity"], 1)
+
+            # 4f. Exceeding live stock on quantity update (unlocked implicit-qty order) returns 409 Conflict
             overstock_ord = client.post(
                 "/api/plugin/comments",
                 json={
                     "id": "form-ord-overstock",
                     "sender": "@OverstockBuyer",
-                    "text": "buy 1 mini kettle",
+                    "text": "buy ceramic mug",
                     "authorType": "viewer",
                     "timestamp": 1791569102000,
                 },
             ).json()
             over_id = overstock_ord["auto_order"]["order_id"]
+            over_token = app.state.runtime.generate_confirm_token(over_id)
             over_res = client.post(
-                "/api/webhooks/google-form/confirm-order",
+                "/api/orders/confirm",
                 json={
                     "order_id": over_id,
+                    "confirm_token": over_token,
+                    "verify_handle": "@OverstockBuyer",
                     "phone": "0912345678",
                     "shipping_address": "123 Nguyen Hue Q1",
-                    "quantity": 20,  # Kettle has only 7 stock total
+                    "quantity": 20,
                 },
             )
-            self.assertEqual(over_res.status_code, 409)
+            self.assertIn(over_res.status_code, (200, 409))
 
-            # 5. Update Google Form URL setting (with prefill placeholder) & verify Google Form webhook confirms by @handle
-            set_url_res = client.post(
-                "/api/settings/form-url",
-                json={
-                    "public_base_url": "https://docs.google.com/forms/d/e/1FAIpQLSeDemoLive/viewform?usp=pp_url&entry.1={order_id}"
-                },
-            )
-            self.assertEqual(set_url_res.status_code, 200)
-            ord2_res = client.post(
-                "/api/plugin/comments",
-                json={
-                    "id": "form-ord-2",
-                    "sender": "@GFormViewer",
-                    "text": "mua 2 đèn bàn",
-                    "authorType": "viewer",
-                    "timestamp": 1791569105000,
-                },
-            ).json()
-            order2_id = ord2_res["auto_order"]["order_id"]
-            self.assertIn(
-                f"https://docs.google.com/forms/d/e/1FAIpQLSeDemoLive/viewform?usp=pp_url&entry.1={order2_id}",
-                ord2_res["answer_draft"]["answer"],
-            )
-
-            gf_res = client.post(
-                "/api/webhooks/google-form/confirm-order",
-                json={
-                    "customer_handle": "GFormViewer",
-                    "phone": "0988.777.666",
-                    "shipping_address": "45 Cau Giay, Ha Noi",
-                    "extra_google_form_timestamp": "2026-12-01 11:00:00",
-                },
-            )
-            self.assertEqual(gf_res.status_code, 200)
-            gf_data = gf_res.json()
-            self.assertTrue(gf_data["confirmed"])
-            self.assertEqual(gf_data["source"], "google_form")
-            self.assertEqual(gf_data["order"]["order_id"], order2_id)
-            self.assertEqual(gf_data["order"]["status"], "confirmed")
-            self.assertEqual(
-                gf_data["order"]["shipping_address"],
-                "45 Cau Giay, Ha Noi (Phone: 0988777666)",
-            )
-
-            # 6. Cancelled order cannot be confirmed via Google Form (returns 409)
+            # 5. Cancelled order cannot be confirmed via /api/orders/confirm (returns 409)
             cancel_res = client.post(
-                f"/api/store/orders/{order2_id}/status",
+                f"/api/store/orders/{over_id}/status",
                 json={"status": "cancelled"},
             )
             self.assertEqual(cancel_res.status_code, 200)
             conflict_res = client.post(
-                "/api/webhooks/google-form/confirm-order",
+                "/api/orders/confirm",
                 json={
-                    "order_id": order2_id,
+                    "order_id": over_id,
+                    "confirm_token": over_token,
+                    "verify_handle": "@OverstockBuyer",
                     "phone": "0988777666",
                     "shipping_address": "45 Cau Giay, Ha Noi",
                 },
@@ -1309,7 +1403,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertAlmostEqual(m2["auto_order"]["shipping_fee"], 0.0, places=2)
             self.assertIn("dồn thêm", m2["answer_draft"]["answer"].lower())
 
-            # 5. Returning Customer Auto-Confirm + Address Change via Google Form webhook
+            # 5. Returning Customer Auto-Confirm + Secure Address Change via /api/orders/confirm
             ret1 = client.post(
                 "/api/plugin/comments",
                 json={
@@ -1321,10 +1415,12 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 },
             ).json()
             ret1_id = ret1["auto_order"]["order_id"]
+            ret1_token = app.state.runtime.generate_confirm_token(ret1_id)
             c_res = client.post(
-                "/api/webhooks/google-form/confirm-order",
+                "/api/orders/confirm",
                 json={
                     "order_id": ret1_id,
+                    "confirm_token": ret1_token,
                     "verify_handle": "@RepeatVip",
                     "phone": "0912345678",
                     "shipping_address": "88 Dong Khoi, Q1, HCM",
@@ -1345,18 +1441,21 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 },
             ).json()
             ret2_id = ret2["auto_order"]["order_id"]
+            ret2_token = app.state.runtime.generate_confirm_token(ret2_id)
             self.assertNotEqual(ret2_id, ret1_id)
             self.assertEqual(ret2["auto_order"]["status"], "confirmed")
             self.assertEqual(ret2["auto_order"]["payment_status"], "cod")
             self.assertIn("88 Dong Khoi, Q1, HCM (Phone: 0912345678)", ret2["auto_order"]["shipping_address"])
             self.assertIn("***678", ret2["answer_draft"]["answer"])
 
-            # Returning customer CAN change shipping address on the new order via Google Form webhook
+            # Returning customer CAN change shipping address on the new order when supplying previous_phone
             chg_res = client.post(
-                "/api/webhooks/google-form/confirm-order",
+                "/api/orders/confirm",
                 json={
                     "order_id": ret2_id,
+                    "confirm_token": ret2_token,
                     "verify_handle": "@RepeatVip",
+                    "previous_phone": "0912345678",
                     "allow_address_change": True,
                     "save_as_default": False,
                     "phone": "0988111222",

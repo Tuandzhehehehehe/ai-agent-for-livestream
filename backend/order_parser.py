@@ -63,7 +63,16 @@ _NEGATIVE_ORDER_PATTERN = re.compile(
 )
 _PAST_OR_INQUIRY_ORDER_PATTERN = re.compile(
     r"\b(?:already\s+(?:bought|ordered|purchased)|bought|ordered\s+(?:last|yesterday|a\s+week|two\s+days)|purchased\s+(?:last|yesterday)|where\s+is\s+my\s+order|track\s+my\s+order|check\s+my\s+order|my\s+order\s+status|order\s+status|take\s+a\s+look|take\s+care|take\s+time)\b"
-    r"|\b(?:đã\s+(?:mua|đặt|nhận)|da\s+(?:mua|dat|nhan)|mua\s+(?:tuần\s+trước|tuan\s+truoc|hôm\s+qua|hom\s+qua|lần\s+trước|lan\s+truoc|tháng\s+trước|thang\s+truoc|hôm\s+trước|hom\s+truoc)|đơn\s+(?:hàng\s+)?của\s+(?:mình|tôi|em)\s+(?:đâu|ở\s+đâu|sao\s+rồi|khi\s+nào\s+giao)|don\s+(?:hang\s+)?cua\s+(?:minh|toi|em)\s+(?:dau|o\s+dau|sao\s+roi|khi\s+nao\s+giao))\b",
+    r"|\b(?:đã\s+(?:mua|đặt|nhận)|mua\s+(?:tuần\s+trước|tuan\s+truoc|hôm\s+qua|hom\s+qua|lần\s+trước|lan\s+truoc|tháng\s+trước|thang\s+truoc|hôm\s+trước|hom\s+truoc)|đơn\s+(?:hàng\s+)?của\s+(?:mình|tôi|em)\s+(?:đâu|ở\s+đâu|sao\s+rồi|khi\s+nào\s+giao)|don\s+(?:hang\s+)?cua\s+(?:minh|toi|em)\s+(?:dau|o\s+dau|sao\s+roi|khi\s+nao\s+giao))\b",
+    re.IGNORECASE,
+)
+# Unaccented past-tense check (requires subject pronoun before 'da' so polite 'dạ mua ...' is never mistaken for 'đã mua')
+_UNACCENTED_PAST_ORDER_PATTERN = re.compile(
+    r"\b(?:toi|minh|em|anh|chi)\s+da\s+(?:mua|dat|nhan)\b",
+    re.IGNORECASE,
+)
+_BUY_ALL_PATTERN = re.compile(
+    r"\b(?:tất\s+cả|tat\s+ca|toàn\s+bộ|toan\s+bo|hết\s+luôn|het\s+luon|(?:mua|chốt|chot|đặt|dat|lấy|lay)\s+hết|(?:mua|chot|dat|lay)\s+het|all\s+(?:of\s+)?(?:the\s+|remaining\s+)?|buy\s+all|take\s+all|order\s+all|everything\s+left|all\s+remaining)\b",
     re.IGNORECASE,
 )
 _INFO_INQUIRY_PATTERN = re.compile(
@@ -83,7 +92,7 @@ LABELED_PHONE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _ADDRESS_MARKER_START_PATTERN = re.compile(
-    r"\b(?:địa\s+chỉ|dia\s+chi|đ/c|d/c|address|shipping\s+address|deliver\s+to|delivery\s+to|live\s+at|giao\s+tới|giao\s+toi|giao\s+đến|giao\s+den|giao\s+về|giao\s+ve|ship\s+to|ship\s+tới|ship\s+toi|nhận\s+tại|nhan\s+tai)\b\s*(?:is|là|la)?\s*[:\-]?\s*",
+    r"\b(?:địa\s+chỉ(?:\s+(?:giao\s+hàng|nhận\s+hàng|mới|khác))?|dia\s+chi(?:\s+(?:giao\s+hang|nhan\s+hang|moi|khac))?|đ/c|d/c|shipping\s+address|address|deliver\s+to|delivery\s+to|live\s+at|giao\s+tới|giao\s+toi|giao\s+đến|giao\s+den|giao\s+về|giao\s+ve|ship\s+to|ship\s+tới|ship\s+toi|nhận\s+tại|nhan\s+tai)\b\s*(?:is|là|la)?\s*[:\-]?\s*",
     re.IGNORECASE,
 )
 _ORDER_CLAUSE_BOUNDARY_IN_ADDRESS_PATTERN = re.compile(
@@ -182,11 +191,15 @@ class OrderParseAttempt:
         invalid_quantity_reason: str | None = None,
         phone: str | None = None,
         shipping_address: str | None = None,
+        explicit_qty_product_ids: set[str] | None = None,
+        buy_all_product_ids: set[str] | None = None,
     ) -> None:
         self.items = items
         self.invalid_quantity_reason = invalid_quantity_reason
         self.phone = phone
         self.shipping_address = shipping_address
+        self.explicit_qty_product_ids: set[str] = set(explicit_qty_product_ids or ())
+        self.buy_all_product_ids: set[str] = set(buy_all_product_ids or ())
 
 
 def to_safe_id(raw_id: str) -> str:
@@ -474,8 +487,8 @@ def _find_product_span_in_segment(segment: str, product: Any | None) -> tuple[in
 def extract_quantity_from_segment(
     segment: str,
     product: Any | None = None,
-) -> tuple[int, bool]:
-    """Return (quantity, is_valid). Numbers outside 1..20 return (raw_num, False)."""
+) -> tuple[int, bool, bool]:
+    """Return (quantity, is_valid, is_explicit). Numbers outside 1..20 return (raw_num, False, True)."""
     cleaned_seg = strip_shipping_and_phone_spans(segment).casefold()
     cleaned_seg = re.sub(
         r"\b(?:syn-prod-\d+|sku-[a-z0-9-]+|ord-(?:live|demo)-\d+|var-[a-z0-9-]+)\b",
@@ -497,10 +510,10 @@ def extract_quantity_from_segment(
     )
     if num_matches:
         parsed_num = int(num_matches[0])
-        return parsed_num, 1 <= parsed_num <= 20
+        return parsed_num, 1 <= parsed_num <= 20, True
     if x_prefix_match:
         parsed_num = int(x_prefix_match.group(1))
-        return parsed_num, 1 <= parsed_num <= 20
+        return parsed_num, 1 <= parsed_num <= 20, True
 
     prod_span = _find_product_span_in_segment(cleaned_seg, product)
     before_prod = cleaned_seg[: prod_span[0]] if prod_span is not None else cleaned_seg
@@ -525,18 +538,18 @@ def extract_quantity_from_segment(
         r"\b(?:mua|chốt|chot|đặt|dat|lấy|lay|lên\s+đơn|len\s+don|số\s+lượng|so\s+luong)\s+(?:không|khong)(?:\s+(?:cái|cai|chiếc|chiec|hộp|hop|bình|binh|cây|cay|thỏi|thoi|bộ|bo|túi|tui|ly|cốc|coc|sp|sản\s*phẩm|san\s*pham|món|mon))?\s*$",
         before_prod,
     ):
-        return 0, False
+        return 0, False, True
 
     for en_word, val in _EN_WORD_QTY.items():
         if en_word != "zero" and re.search(rf"\b{re.escape(en_word)}\b", before_prod):
-            return val, True
+            return val, True, True
 
     for vi_word, val in _VI_ACCENTED_WORD_QTY.items():
         if re.search(
             rf"(?:^\s*|\b(?:mua|chốt|chot|đặt|dat|lấy|lay|lên\s+đơn|len\s+don|cho\s+\S+|và|va|với|voi|kèm|kem|thêm|them)\s+){re.escape(vi_word)}(?:\s+(?:cái|cai|chiếc|chiec|hộp|hop|bình|binh|cây|cay|thỏi|thoi|bộ|bo|túi|tui|ly|cốc|coc|sp|sản\s*phẩm|món|mon))?\s*$",
             before_prod,
         ):
-            return val, True
+            return val, True, True
 
     has_diacritics = bool(
         re.search(
@@ -548,7 +561,7 @@ def extract_quantity_from_segment(
         r"(?:^\s*|\b(?:mua|chốt|chot|đặt|dat|lấy|lay|lên\s+đơn|len\s+don|cho\s+(?:em|mình|minh|anh|chị|chi|tôi|toi|shop)|và|va|với|voi|kèm|kem|thêm|them)\s+)ba(?:\s+(?:cái|cai|chiếc|chiec|hộp|hop|bình|binh|cây|cay|thỏi|thoi|bộ|bo|túi|tui|ly|cốc|coc|sp|sản\s*phẩm|món|mon))?\s*$",
         before_prod,
     ):
-        return 3, True
+        return 3, True, True
 
     if not has_diacritics:
         unacc_before = strip_accents(before_prod)
@@ -557,9 +570,9 @@ def extract_quantity_from_segment(
                 rf"(?:^\s*|\b(?:mua|chot|dat|lay|len\s+don|cho\s+(?:em|minh|anh|chi|toi|shop)|va|voi|kem|them)\s+){re.escape(unacc_word)}(?:\s+(?:cai|chiec|hop|binh|cay|thoi|bo|tui|ly|coc|sp|san\s*pham|mon))?\s*$",
                 unacc_before,
             ):
-                return val, True
+                return val, True, True
 
-    return 1, True
+    return 1, True, False
 
 
 def _format_invalid_qty_reason(prod_name: str, qty: int, *, is_vi: bool) -> str:
@@ -580,7 +593,15 @@ def parse_order_request(text: str) -> OrderParseAttempt | None:
         return None
     if _NEGATIVE_ORDER_PATTERN.search(lowered):
         return None
-    if _PAST_OR_INQUIRY_ORDER_PATTERN.search(lowered) or _PAST_OR_INQUIRY_ORDER_PATTERN.search(unaccented):
+    has_diacritics = bool(
+        re.search(
+            r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+            lowered,
+        )
+    )
+    if _PAST_OR_INQUIRY_ORDER_PATTERN.search(lowered):
+        return None
+    if not has_diacritics and _UNACCENTED_PAST_ORDER_PATTERN.search(unaccented):
         return None
     if _INFO_INQUIRY_PATTERN.search(lowered) or _INFO_INQUIRY_PATTERN.search(unaccented):
         return None
@@ -593,21 +614,31 @@ def parse_order_request(text: str) -> OrderParseAttempt | None:
     order_core = strip_shipping_and_phone_spans(cleaned)
     is_vi = is_vietnamese_text(cleaned)
 
+    def _has_buy_all(seg: str) -> bool:
+        return bool(_BUY_ALL_PATTERN.search(seg) or _BUY_ALL_PATTERN.search(strip_accents(seg)))
+
     clauses = re.split(
         r"\s*(?:,|;|\+|&|\band\b|\bwith\b|\bvà\b|\bva\b|\bvới\b|\bvoi\b|\bkèm\b|\bkem\b|\bthêm\b|\bthem\b)\s*",
         order_core,
         flags=re.IGNORECASE,
     )
     aggregated: dict[str, tuple[Any, int]] = {}
+    explicit_qty_pids: set[str] = set()
+    buy_all_pids: set[str] = set()
     for clause in clauses:
         if not clause.strip():
             continue
         prod = match_product_in_segment(clause, dataset.products, full_text=cleaned)
         if prod is None:
             continue
-        qty, is_valid = extract_quantity_from_segment(clause, product=prod)
+        qty, is_valid, is_explicit = extract_quantity_from_segment(clause, product=prod)
         if not is_valid:
             return OrderParseAttempt([], invalid_quantity_reason=_format_invalid_qty_reason(prod.name, qty, is_vi=is_vi))
+        if not is_explicit and _has_buy_all(clause):
+            buy_all_pids.add(prod.id)
+            explicit_qty_pids.add(prod.id)
+        elif is_explicit:
+            explicit_qty_pids.add(prod.id)
         if prod.id in aggregated:
             prev_prod, prev_qty = aggregated[prod.id]
             new_qty = prev_qty + qty
@@ -624,13 +655,20 @@ def parse_order_request(text: str) -> OrderParseAttempt | None:
         prod = match_product_in_segment(order_core, dataset.products, full_text=cleaned)
         if prod is None:
             return None
-        qty, is_valid = extract_quantity_from_segment(order_core, product=prod)
+        qty, is_valid, is_explicit = extract_quantity_from_segment(order_core, product=prod)
         if not is_valid:
             return OrderParseAttempt([], invalid_quantity_reason=_format_invalid_qty_reason(prod.name, qty, is_vi=is_vi))
+        if not is_explicit and _has_buy_all(order_core):
+            buy_all_pids.add(prod.id)
+            explicit_qty_pids.add(prod.id)
+        elif is_explicit:
+            explicit_qty_pids.add(prod.id)
         aggregated[prod.id] = (prod, qty)
 
     return OrderParseAttempt(
         list(aggregated.values()),
         phone=phone_val,
         shipping_address=addr_val,
+        explicit_qty_product_ids=explicit_qty_pids,
+        buy_all_product_ids=buy_all_pids,
     )

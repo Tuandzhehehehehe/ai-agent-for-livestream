@@ -62,6 +62,7 @@ if TYPE_CHECKING:
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
 _DASHBOARD_PATH = _BACKEND_DIR / "dashboard.html"
+_ORDER_CONFIRM_FORM_PATH = _BACKEND_DIR / "order_confirm_form.html"
 
 _COLLECTION_SPECS: tuple[tuple[str, str, type[Any]], ...] = (
     (COLL_USERS, "UserDocument", UserDocument),
@@ -89,6 +90,13 @@ def build_store_and_agent_router(rt: AppRuntime) -> APIRouter:
         if _DASHBOARD_PATH.is_file():
             return HTMLResponse(_DASHBOARD_PATH.read_text(encoding="utf-8"))
         return HTMLResponse("<h1>Livestream AI Backend is running</h1>")
+
+    @router.get("/confirm", response_class=HTMLResponse)
+    @router.get("/confirm/{order_id}", response_class=HTMLResponse)
+    def serve_order_confirm_form(order_id: str | None = None) -> HTMLResponse:
+        if _ORDER_CONFIRM_FORM_PATH.is_file():
+            return HTMLResponse(_ORDER_CONFIRM_FORM_PATH.read_text(encoding="utf-8"))
+        return HTMLResponse("<h1>Order confirmation form is unavailable</h1>", status_code=404)
 
     @router.get("/health")
     async def health() -> dict[str, str | int | bool | None]:

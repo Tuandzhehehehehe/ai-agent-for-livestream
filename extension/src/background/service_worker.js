@@ -40,6 +40,19 @@ async function resolveTargetTabIds(explicitTabId, senderTabId) {
 }
 
 const storage = chrome.storage.local;
+const claimedAutoReplyIds = new Set();
+const MAX_CLAIMED_REPLIES = 500;
+
+function claimAutoReplyId(commentId) {
+  const key = String(commentId || '').trim();
+  if (!key || claimedAutoReplyIds.has(key)) return false;
+  claimedAutoReplyIds.add(key);
+  while (claimedAutoReplyIds.size > MAX_CLAIMED_REPLIES) {
+    const oldest = claimedAutoReplyIds.values().next().value;
+    claimedAutoReplyIds.delete(oldest);
+  }
+  return true;
+}
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   storage.remove([stateKey(tabId), autoReplyKey(tabId)]).catch(() => {});
@@ -129,6 +142,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         sendResponse({ enabled: true, autoReply: true });
       });
     return true;
+  }
+
+  if (request.type === 'CLAIM_AUTO_REPLY') {
+    sendResponse({ claimed: claimAutoReplyId(request.commentId) });
+    return false;
   }
 
   if (request.type === 'OPEN_DASHBOARD') {

@@ -1,5 +1,8 @@
 
 (() => {
+  if (window.__LIVESTREAM_AI_CONTENT_LOADED__) return;
+  window.__LIVESTREAM_AI_CONTENT_LOADED__ = true;
+
   const BUTTON_ID = 'livestream-ai-custom-button';
   const PANEL_ID = 'livestream-ai-settings-panel';
   const CHAT_TOOLBAR_ID = 'livestream-ai-chat-toolbar';
@@ -46,7 +49,7 @@
 
   function normalizeReplySignature(raw) {
     return String(raw || '')
-      .replace(/🤖/g, '')
+      .replace(/🤖|:robot:/gi, '')
       .replace(/^\[AI\]\s*/i, '')
       .replace(/^@[A-Za-z0-9_.-]+\s+/i, '')
       .replace(/^\[\d+\/\d+\]\s*/i, '')
@@ -68,6 +71,9 @@
     const sig = normalizeReplySignature(trimmed);
     if (sig) {
       sentAiSignatures.add(sig);
+      if (sig.length > 32) {
+        sentAiSignatures.add(sig.slice(0, 32));
+      }
       if (sig.length > 48) {
         sentAiSignatures.add(sig.slice(0, 48));
       }
@@ -106,18 +112,24 @@
     ) {
       return true;
     }
-    if (node.querySelector?.('#message img[alt*="🤖"]')) {
+    if (node.querySelector?.('#message img[alt*="🤖"], #message img[alt*="robot" i]')) {
       return true;
     }
     if (
       text.startsWith('🤖') ||
+      text.startsWith(':robot:') ||
       text.startsWith('[AI]') ||
       sentAiTexts.has(text)
     ) {
       return true;
     }
     const sig = normalizeReplySignature(text);
-    if (sig && (sentAiSignatures.has(sig) || (sig.length > 48 && sentAiSignatures.has(sig.slice(0, 48))))) {
+    if (
+      sig &&
+      (sentAiSignatures.has(sig) ||
+        (sig.length > 32 && sentAiSignatures.has(sig.slice(0, 32))) ||
+        (sig.length > 48 && sentAiSignatures.has(sig.slice(0, 48))))
+    ) {
       return true;
     }
     if (
@@ -312,7 +324,6 @@
         inputType: 'insertText'
       })
     );
-    inputEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     inputEl.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     inputEl.dispatchEvent(
       new KeyboardEvent('keyup', {
@@ -397,6 +408,7 @@
         sendButton.getAttribute('aria-disabled') !== 'true'
       );
 
+      // Submit strictly ONCE to prevent duplicate messages when YouTube clears input asynchronously.
       if (canClickSend) {
         sendButton.click();
       } else {
@@ -404,10 +416,10 @@
       }
 
       let attempts = 0;
-      const maxAttempts = 6;
+      const maxAttempts = 10;
       const verifySent = () => {
         attempts += 1;
-        const remaining = (inputEl.textContent || '').trim();
+        const remaining = (inputEl.textContent || '').replace(/\u200B/g, '').trim();
         const errorToast = chatDoc.querySelector('yt-live-chat-toast-renderer[is-showing]');
         if (remaining === '' && !errorToast) {
           updateCommentSendStatus(commentId, 'sent');
@@ -418,19 +430,6 @@
           return;
         }
         if (attempts < maxAttempts && !errorToast) {
-          if (attempts === 2 || attempts === 4) {
-            const retryBtn = findSendButton(chatDoc, inputRenderer);
-            if (
-              retryBtn &&
-              isElementVisible(retryBtn) &&
-              !retryBtn.disabled &&
-              retryBtn.getAttribute('aria-disabled') !== 'true'
-            ) {
-              retryBtn.click();
-            } else {
-              dispatchEnterSubmit(inputEl);
-            }
-          }
           setTimeout(verifySent, 250);
           return;
         }
@@ -440,7 +439,7 @@
         }
         const failDetail = errorToast
           ? (errorToast.textContent || 'YouTube rejected message (Slow Mode / rate limit).').trim()
-          : 'YouTube did not submit the message from #send-button.';
+          : 'YouTube did not confirm clearing the input field.';
         updateCommentSendStatus(
           commentId,
           errorToast ? 'blocked_or_restricted' : 'failed',
@@ -451,7 +450,7 @@
           setTimeout(processNextQueuedChatReply, CHAT_SEND_COOLDOWN_MS);
         }
       };
-      setTimeout(verifySent, 260);
+      setTimeout(verifySent, 300);
     }, 200);
   }
 
@@ -1123,13 +1122,21 @@
         if (
           isAutoReplyEnabled &&
           !isSilentDrop &&
+          !record.is_duplicate &&
           !autoRepliedIds.has(cid) &&
           rawAutoReply
         ) {
           autoRepliedIds.add(cid);
           const chatChunks = formatPublicChatReplyChunks(sender, rawAutoReply);
           if (chatChunks.length) {
-            enqueueYouTubeLiveChatReply(cid, chatChunks);
+            sendRuntimeMessage(
+              { type: 'CLAIM_AUTO_REPLY', commentId: cid },
+              (claimRes, claimErr) => {
+                if (!claimErr && claimRes?.claimed) {
+                  enqueueYouTubeLiveChatReply(cid, chatChunks);
+                }
+              }
+            );
           }
         }
 

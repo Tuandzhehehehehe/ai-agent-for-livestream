@@ -84,14 +84,17 @@ class AppRuntime:
         self.in_memory_stock_sold: dict[str, int] = {}
         self.order_lock = asyncio.Lock()
         self.form_settings: dict[str, str] = {
-            "google_form_url": os.getenv(
-                "ORDER_CONFIRM_GOOGLE_FORM_URL",
-                "https://docs.google.com/forms/d/e/1FAIpQLSfcAGtZl66ZHuHkz8Blo04FtyTHN7JDURvIWZ_3R_FmY6gDkA/viewform",
-            ).strip(),
+            "public_base_url": os.getenv(
+                "ORDER_CONFIRM_BASE_URL",
+                "http://127.0.0.1:8000",
+            ).strip().rstrip("/"),
         }
+        self.youtube_oauth_client_id: str = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
         self.confirm_token_secret: bytes = os.getenv(
             "ORDER_CONFIRM_SECRET", "livestream-ai-confirm-secret-v1"
         ).encode("utf-8")
+        self.confirm_rate_limiter = ViewerRateLimiter(max_comments=20, window_seconds=60)
+        self.confirm_fail_limiter = ViewerRateLimiter(max_comments=5, window_seconds=300)
 
         self.orchestrator = MultiAgentOrchestrator(
             intent_model=self.intent_model,
@@ -125,23 +128,19 @@ class AppRuntime:
         self,
         order_id: str,
         *,
-        product_summary: str = "",
-        customer_handle: str = "",
+        mode: str | None = None,
     ) -> str:
-        from urllib.parse import quote_plus
+        from urllib.parse import quote
 
-        token = self.generate_confirm_token(order_id)
-        google_form_url = self.form_settings.get("google_form_url", "").strip()
-        if not google_form_url:
+        base = self.form_settings.get("public_base_url", "").strip().rstrip("/")
+        if not base:
             return ""
-        if any(ph in google_form_url for ph in ("{order_id}", "{product}", "{handle}", "{token}")):
-            return (
-                google_form_url.replace("{order_id}", quote_plus(order_id))
-                .replace("{product}", quote_plus(product_summary))
-                .replace("{handle}", quote_plus(customer_handle))
-                .replace("{token}", quote_plus(token))
-            )
-        return google_form_url
+        clean_id = (order_id or "").strip().lstrip("#")
+        token = self.generate_confirm_token(clean_id)
+        url = f"{base}/confirm/{quote(clean_id, safe='')}?token={token}"
+        if mode == "change_address":
+            url += "&mode=change_address"
+        return url
 
     def upsert_recent_comment(self, item: ClassifiedLiveComment) -> None:
         for idx, existing in enumerate(self.recent_comments):

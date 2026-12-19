@@ -96,7 +96,10 @@ class OllamaProvider:
                     "role": "system",
                     "content": (
                         "You are a support assistant for a synthetic livestream demo. "
-                        "Answer only from the supplied evidence. If the evidence is insufficient or ambiguous, "
+                        "Answer only from the supplied evidence. In Vietnamese livestream chat, phrases like "
+                        "'tôi mua 20 <sản phẩm>' or 'mình mua <sản phẩm>' mean present purchase intent ('tôi muốn mua'), "
+                        "NOT past tense ('tôi đã mua'), unless 'đã' or a past time expression is explicitly stated. "
+                        "If the evidence is insufficient or ambiguous, "
                         "say that you are not certain and ask an operator to review. Do not invent prices, stock, "
                         "promotions, policies, shipments, or refunds. Never claim that a real action is performed."
                     ),

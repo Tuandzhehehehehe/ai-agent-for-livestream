@@ -14,7 +14,7 @@ import time
 from typing import Any, get_type_hints
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from pymongo import ReturnDocument
@@ -177,6 +177,23 @@ class InProcessAppClient:
             if param_name in kwargs:
                 continue
             resolved_ann = resolved_hints.get(param_name, param.annotation)
+            if param_name == "request" or resolved_ann in (Request, "Request"):
+                kwargs[param_name] = Request(
+                    {
+                        "type": "http",
+                        "asgi": {"version": "3.0"},
+                        "http_version": "1.1",
+                        "method": method.upper(),
+                        "scheme": "http",
+                        "path": path,
+                        "raw_path": path.encode("utf-8"),
+                        "query_string": parsed.query.encode("utf-8"),
+                        "headers": [],
+                        "client": ("127.0.0.1", 12345),
+                        "server": ("127.0.0.1", 8000),
+                    }
+                )
+                continue
             alias_name = getattr(param.default, "alias", None)
             matched_q_key = (
                 param_name
