@@ -159,109 +159,88 @@ class InProcessAppClient:
         url: str,
         *,
         json_body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> InProcessResponse:
         parsed = urlsplit(url)
         path = parsed.path or "/"
-        query_params = {k: v[-1] for k, v in parse_qs(parsed.query).items() if v}
-        endpoint, path_params = self._find_endpoint(method, path)
+        body_bytes = json.dumps(json_body).encode("utf-8") if json_body is not None else b""
+        raw_headers: list[tuple[bytes, bytes]] = []
+        if json_body is not None:
+            raw_headers.append((b"content-type", b"application/json"))
+            raw_headers.append((b"content-length", str(len(body_bytes)).encode("ascii")))
+        for k, v in (headers or {}).items():
+            raw_headers.append((k.lower().encode("latin-1"), str(v).encode("latin-1")))
 
-        kwargs: dict[str, Any] = {}
-        kwargs.update(path_params)
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method.upper(),
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("utf-8"),
+            "query_string": parsed.query.encode("utf-8"),
+            "headers": raw_headers,
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 8000),
+            "state": {},
+        }
 
-        sig = inspect.signature(endpoint)
-        try:
-            resolved_hints = get_type_hints(endpoint)
-        except Exception:
-            resolved_hints = {}
-        for param_name, param in sig.parameters.items():
-            if param_name in kwargs:
-                continue
-            resolved_ann = resolved_hints.get(param_name, param.annotation)
-            if param_name == "request" or resolved_ann in (Request, "Request"):
-                kwargs[param_name] = Request(
-                    {
-                        "type": "http",
-                        "asgi": {"version": "3.0"},
-                        "http_version": "1.1",
-                        "method": method.upper(),
-                        "scheme": "http",
-                        "path": path,
-                        "raw_path": path.encode("utf-8"),
-                        "query_string": parsed.query.encode("utf-8"),
-                        "headers": [],
-                        "client": ("127.0.0.1", 12345),
-                        "server": ("127.0.0.1", 8000),
-                    }
-                )
-                continue
-            alias_name = getattr(param.default, "alias", None)
-            matched_q_key = (
-                param_name
-                if param_name in query_params
-                else (alias_name if alias_name and alias_name in query_params else None)
-            )
-            if matched_q_key is not None:
-                raw_val = query_params[matched_q_key]
-                ann_str = str(resolved_ann)
-                if resolved_ann in (int, "int") or param_name == "limit":
-                    kwargs[param_name] = int(raw_val)
-                elif resolved_ann in (float, "float") or "float" in ann_str:
-                    kwargs[param_name] = float(raw_val)
-                else:
-                    kwargs[param_name] = raw_val
-            elif json_body is not None and param_name == "payload":
-                ann = resolved_ann
-                if isinstance(ann, type) and issubclass(ann, BaseModel):
-                    kwargs[param_name] = ann.model_validate(json_body)
-                elif ann == "LiveCommentPayload":
-                    kwargs[param_name] = LiveCommentPayload.model_validate(json_body)
-                elif ann == "ThreadMessage":
-                    kwargs[param_name] = ThreadMessage.model_validate(json_body)
-                elif ann == "AgentChatRequest":
-                    kwargs[param_name] = AgentChatRequest.model_validate(json_body)
-                elif ann == "VectorRAGSearchRequest":
-                    kwargs[param_name] = VectorRAGSearchRequest.model_validate(json_body)
-                elif ann == "OrderUpdateStatusRequest":
-                    kwargs[param_name] = OrderUpdateStatusRequest.model_validate(json_body)
-                elif ann == "OrderConfirmFormRequest":
-                    kwargs[param_name] = OrderConfirmFormRequest.model_validate(json_body)
-                else:
-                    kwargs[param_name] = json_body
-            elif isinstance(param.default, BaseModel) or hasattr(param.default, "default"):
-                default_val = getattr(param.default, "default", param.default)
-                kwargs[param_name] = default_val
+        async def _call_asgi() -> tuple[int, dict[str, str], bytes]:
+            sent_body = False
+            status_code = 500
+            resp_headers: dict[str, str] = {}
+            chunks: list[bytes] = []
 
-        try:
-            res = endpoint(**kwargs)
-            if inspect.iscoroutine(res):
-                res = run_coroutine_sync(res)
-        except HTTPException as exc:
-            return InProcessResponse(
-                status_code=exc.status_code,
-                data={"detail": exc.detail},
-                headers=dict(exc.headers or {}),
-            )
+            async def receive() -> dict[str, Any]:
+                nonlocal sent_body
+                if not sent_body:
+                    sent_body = True
+                    return {"type": "http.request", "body": body_bytes, "more_body": False}
+                return {"type": "http.disconnect"}
 
-        if isinstance(res, Response):
-            body_text = res.body.decode("utf-8-sig") if isinstance(res.body, bytes) else str(res.body)
-            return InProcessResponse(
-                status_code=res.status_code,
-                text=body_text,
-                headers=dict(res.headers),
-            )
+            async def send(message: dict[str, Any]) -> None:
+                nonlocal status_code
+                if message["type"] == "http.response.start":
+                    status_code = int(message["status"])
+                    for hk, hv in message.get("headers", []):
+                        resp_headers[hk.decode("latin-1").lower()] = hv.decode("latin-1")
+                elif message["type"] == "http.response.body":
+                    chunk = message.get("body") or b""
+                    if chunk:
+                        chunks.append(chunk)
 
-        serialized = self._serialize_result(res)
+            await self.app(scope, receive, send)
+            return status_code, resp_headers, b"".join(chunks)
+
+        import asyncio
+
+        status_code, resp_headers, resp_bytes = asyncio.run(_call_asgi())
+        text = resp_bytes.decode("utf-8-sig", errors="replace")
+        data: Any = None
+        if "application/json" in resp_headers.get("content-type", "").lower():
+            try:
+                data = json.loads(text)
+            except Exception:
+                data = None
         return InProcessResponse(
-            status_code=200,
-            data=serialized,
-            text=json.dumps(serialized, ensure_ascii=False),
+            status_code=status_code,
+            data=data,
+            text=text,
+            headers=resp_headers,
         )
 
-    def get(self, url: str) -> InProcessResponse:
-        return self.request("GET", url)
+    def get(self, url: str, *, headers: dict[str, str] | None = None) -> InProcessResponse:
+        return self.request("GET", url, headers=headers)
 
-    def post(self, url: str, *, json: dict[str, Any] | None = None) -> InProcessResponse:
-        return self.request("POST", url, json_body=json)
+    def post(
+        self,
+        url: str,
+        *,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> InProcessResponse:
+        return self.request("POST", url, json_body=json, headers=headers)
 
 
 def _matches_filter(doc: dict[str, Any], filter_query: dict[str, Any] | None) -> bool:

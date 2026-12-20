@@ -225,8 +225,10 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(confirmed_res.status_code, 200)
             confirmed_body = confirmed_res.json()
             self.assertIsNotNone(confirmed_body["auto_order"])
-            self.assertEqual(confirmed_body["auto_order"]["status"], "confirmed")
-            self.assertEqual(confirmed_body["auto_order"]["payment_status"], "cod")
+            # Privacy-first: phone/address typed in public chat stays pending and redirects to private /confirm link
+            self.assertEqual(confirmed_body["auto_order"]["status"], "pending")
+            self.assertEqual(confirmed_body["auto_order"]["payment_status"], "unpaid")
+            self.assertIn("/confirm/", confirmed_body["answer_draft"]["answer"])
 
     def test_false_positive_filtering_and_question_mark_closing(self) -> None:
         facade = build_repository_backed_facade()
@@ -607,8 +609,8 @@ class LivestreamEndToEndTests(unittest.TestCase):
 
             # 2. Quantity disambiguation from street numbers, product codes, district numbers, and unit suffixes (2x, 3c)
             disambig_cases = [
-                ("dis-1", "mua đèn bàn địa chỉ 123 Nguyễn Huệ Q1 SĐT 0912345678", "SYN-PROD-001", 1, "confirmed"),
-                ("dis-2", "chốt đèn bàn giao tới 15 Lê Lợi 0912345678", "SYN-PROD-001", 1, "confirmed"),
+                ("dis-1", "mua đèn bàn địa chỉ 123 Nguyễn Huệ Q1 SĐT 0912345678", "SYN-PROD-001", 1, "pending"),
+                ("dis-2", "chốt đèn bàn giao tới 15 Lê Lợi 0912345678", "SYN-PROD-001", 1, "pending"),
                 ("dis-3", "buy SYN-PROD-007", "SYN-PROD-007", 1, "pending"),
                 ("dis-4", "mua đèn bàn ở quận 3", "SYN-PROD-001", 1, "pending"),
                 ("dis-5", "mua 2x đèn bàn", "SYN-PROD-001", 2, "pending"),
@@ -668,7 +670,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(p_ord["auto_order"]["status"], "pending")
             pending_order_id = p_ord["auto_order"]["order_id"]
 
-            # Follow-up standalone phone (with dots) + address (with commas) upgrades the pending order to confirmed + cod
+            # Follow-up standalone phone + address in public chat does NOT confirm publicly; redirects to private /confirm form
             u_ord = client.post(
                 "/api/plugin/comments",
                 json={
@@ -681,13 +683,10 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             self.assertIsNotNone(u_ord["auto_order"])
             self.assertEqual(u_ord["auto_order"]["order_id"], pending_order_id)
-            self.assertEqual(u_ord["auto_order"]["status"], "confirmed")
-            self.assertEqual(u_ord["auto_order"]["payment_status"], "cod")
-            self.assertIn("123 Nguyễn Huệ, Quận 1, TP HCM", u_ord["auto_order"]["shipping_address"])
-            self.assertIn("0912345678", u_ord["auto_order"]["shipping_address"])
+            self.assertEqual(u_ord["auto_order"]["status"], "pending")
+            self.assertIn("/confirm/", u_ord["answer_draft"]["answer"])
 
             # 5. Dashboard Order Status Management API (Confirm / Cancel & Restore Stock)
-            # Also verify follow-up English phone+address updates a confirmed order that was still missing shipping info!
             en_ord = client.post(
                 "/api/plugin/comments",
                 json={
@@ -699,13 +698,11 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 },
             ).json()
             en_oid = en_ord["auto_order"]["order_id"]
-            # Operator clicks Confirm COD before viewer replies with shipping details
             confirm_early = client.post(
                 f"/api/store/orders/{en_oid}/status",
                 json={"status": "confirmed"},
             )
             self.assertEqual(confirm_early.status_code, 200)
-            # Viewer replies with English/unlabeled phone + address -> still updates the confirmed order!
             en_reply = client.post(
                 "/api/plugin/comments",
                 json={
@@ -718,8 +715,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             self.assertIsNotNone(en_reply["auto_order"])
             self.assertEqual(en_reply["auto_order"]["order_id"], en_oid)
-            self.assertIn("45 Cau Giay, Hanoi", en_reply["auto_order"]["shipping_address"])
-            self.assertIn("0912345678", en_reply["auto_order"]["shipping_address"])
+            self.assertIn("/confirm/", en_reply["answer_draft"]["answer"])
 
             cancel_res = client.post(
                 f"/api/store/orders/{pending_order_id}/status",
@@ -780,13 +776,10 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 },
             ).json()
             self.assertIsNotNone(addr_first_1["auto_order"])
-            self.assertEqual(addr_first_1["auto_order"]["status"], "confirmed")
+            self.assertEqual(addr_first_1["auto_order"]["status"], "pending")
             self.assertEqual(addr_first_1["auto_order"]["items"][0]["product_id"], "SYN-PROD-001")
             self.assertEqual(addr_first_1["auto_order"]["items"][0]["quantity"], 2)
-            self.assertEqual(
-                addr_first_1["auto_order"]["shipping_address"],
-                "123 Nguyễn Huệ, Quận 1, TP HCM (Phone: 0912345678)",
-            )
+            self.assertIn("/confirm/", addr_first_1["answer_draft"]["answer"])
 
             addr_first_2 = client.post(
                 "/api/plugin/comments",
@@ -799,16 +792,13 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 },
             ).json()
             self.assertIsNotNone(addr_first_2["auto_order"])
-            self.assertEqual(addr_first_2["auto_order"]["status"], "confirmed")
+            self.assertEqual(addr_first_2["auto_order"]["status"], "pending")
             self.assertEqual(len(addr_first_2["auto_order"]["items"]), 2)
             self.assertEqual(addr_first_2["auto_order"]["items"][0]["product_id"], "SYN-PROD-002")
             self.assertEqual(addr_first_2["auto_order"]["items"][0]["quantity"], 2)
             self.assertEqual(addr_first_2["auto_order"]["items"][1]["product_id"], "SYN-PROD-001")
             self.assertEqual(addr_first_2["auto_order"]["items"][1]["quantity"], 1)
-            self.assertEqual(
-                addr_first_2["auto_order"]["shipping_address"],
-                "15 Lê Lợi Quận 1 (Phone: 0912345678)",
-            )
+            self.assertIn("/confirm/", addr_first_2["answer_draft"]["answer"])
 
             # 3. Deferred address ("mua 1 đèn bàn, địa chỉ mình nhắn sau nhé") must stay pending (not save "mình nhắn sau nhé" as address)
             deferred_addr = client.post(
@@ -862,13 +852,10 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             self.assertIsNotNone(upd1["auto_order"])
             self.assertEqual(upd1["auto_order"]["order_id"], ord1["auto_order"]["order_id"])
-            self.assertEqual(upd1["auto_order"]["status"], "confirmed")
-            self.assertEqual(
-                upd1["auto_order"]["shipping_address"],
-                "123 Nguyen Hue, District 1, HCM (Phone: 0912345678)",
-            )
+            self.assertEqual(upd1["auto_order"]["status"], "pending")
+            self.assertIn("/confirm/", upd1["answer_draft"]["answer"])
 
-            # 2. Viewer splits shipping address and phone across 2 separate chat messages
+            # 2. Viewer splits shipping address and phone across 2 separate chat messages -> stays pending & directs to /confirm
             ord2 = client.post(
                 "/api/plugin/comments",
                 json={
@@ -893,7 +880,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             self.assertIsNotNone(upd2_addr["auto_order"])
             self.assertEqual(upd2_addr["auto_order"]["status"], "pending")
-            self.assertIn("45 Cau Giay, Ha Noi", upd2_addr["auto_order"]["shipping_address"])
+            self.assertIn("/confirm/", upd2_addr["answer_draft"]["answer"])
 
             upd2_phone = client.post(
                 "/api/plugin/comments",
@@ -906,13 +893,10 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 },
             ).json()
             self.assertIsNotNone(upd2_phone["auto_order"])
-            self.assertEqual(upd2_phone["auto_order"]["status"], "confirmed")
-            self.assertEqual(
-                upd2_phone["auto_order"]["shipping_address"],
-                "45 Cau Giay, Ha Noi (Phone: 0987654321)",
-            )
+            self.assertEqual(upd2_phone["auto_order"]["status"], "pending")
+            self.assertIn("/confirm/", upd2_phone["answer_draft"]["answer"])
 
-            # 3. Slash-separated and 2-digit spaced phone numbers
+            # 3. Slash-separated and 2-digit spaced phone numbers in public chat still create pending orders safely
             ord3 = client.post(
                 "/api/plugin/comments",
                 json={
@@ -923,11 +907,8 @@ class LivestreamEndToEndTests(unittest.TestCase):
                     "timestamp": 1791569005000,
                 },
             ).json()
-            self.assertEqual(ord3["auto_order"]["status"], "confirmed")
-            self.assertEqual(
-                ord3["auto_order"]["shipping_address"],
-                "10 Le Loi Q1 (Phone: 0912345678)",
-            )
+            self.assertEqual(ord3["auto_order"]["status"], "pending")
+            self.assertIn("/confirm/", ord3["answer_draft"]["answer"])
 
             ord4 = client.post(
                 "/api/plugin/comments",
@@ -939,11 +920,8 @@ class LivestreamEndToEndTests(unittest.TestCase):
                     "timestamp": 1791569006000,
                 },
             ).json()
-            self.assertEqual(ord4["auto_order"]["status"], "confirmed")
-            self.assertEqual(
-                ord4["auto_order"]["shipping_address"],
-                "22 Hai Ba Trung Q3 (Phone: 0912345678)",
-            )
+            self.assertEqual(ord4["auto_order"]["status"], "pending")
+            self.assertIn("/confirm/", ord4["answer_draft"]["answer"])
 
     def test_customer_confirmation_web_form_and_security(self) -> None:
         facade = build_repository_backed_facade()
@@ -1674,10 +1652,15 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertIn("@media print", print_page.text)
 
     def test_operator_tunnel_guard_and_auto_language_confirm(self) -> None:
+        from backend.chat_safety import ViewerRateLimiter
+
         facade = build_repository_backed_facade()
         ctx = TenantContext.system_context("default-store")
         run_coroutine_sync(seed_demo_store_data(facade, ctx, session_id="youtube-live"))
-        app = create_app(db_facade=facade)
+        app = create_app(
+            db_facade=facade,
+            rate_limiter=ViewerRateLimiter(max_comments=25, window_seconds=10),
+        )
         app.state.runtime.operator_api_key = "demo-secret-key"
 
         with InProcessAppClient(app) as client:
