@@ -606,13 +606,13 @@ async def build_tpos_report(
         )
 
         if cancelled_or_expired >= 2 or cancel_rate_pct >= 50.0:
-            risk_level, risk_label = "red_high_risk", "🔴 Nguy cơ bom hàng"
+            risk_level, risk_label = "red_high_risk", "Nguy cơ bom hàng"
         elif pending_o >= 1 or cancel_rate_pct >= 20.0:
-            risk_level, risk_label = "yellow_watch", "🟡 Cần chú ý"
+            risk_level, risk_label = "yellow_watch", "Cần chú ý"
         elif completed_or_confirmed >= 1 and cancel_rate_pct < 20.0:
-            risk_level, risk_label = "green_trusted", "🟢 Uy tín"
+            risk_level, risk_label = "green_trusted", "Uy tín"
         else:
-            risk_level, risk_label = "yellow_watch", "🟡 Khách mới"
+            risk_level, risk_label = "yellow_watch", "Khách mới"
 
         risk_profiles.append(
             {

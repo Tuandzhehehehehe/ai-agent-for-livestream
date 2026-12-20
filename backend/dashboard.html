@@ -573,7 +573,7 @@
                 ),
                 h('a', { className: 'export-link', href: '/api/reports/tpos/export/product-revenue.csv' + qStr }, '⬇ Doanh thu SP (.csv)'),
                 h('a', { className: 'export-link', href: '/api/reports/tpos/export/inventory-ledger.csv' + qStr }, '⬇ Xuất-Nhập-Tồn (.csv)'),
-                h('a', { className: 'export-link pdf', href: '/reports/print' + qStr, target: '_blank', rel: 'noopener noreferrer' }, '🖨 In / PDF A4 ↗')
+                h('a', { className: 'export-link pdf', href: '/reports/print' + qStr, target: '_blank', rel: 'noopener noreferrer' }, 'In / PDF A4 ↗')
               )
             ),
             expireMsg
@@ -795,8 +795,8 @@
                 { style: { display: 'flex', gap: 6 } },
                 h('span', { className: 'badge' }, 'Tổng khách mua: ' + (crm.total_buyers || 0)),
                 h('span', { className: 'badge hot' }, 'Khách quay lại: ' + (crm.returning_buyers || 0)),
-                h('span', { className: 'badge hot' }, '🟢 Uy tín: ' + (crm.trusted_count || 0)),
-                h('span', { className: 'badge review' }, '🔴 Nguy cơ bom: ' + (crm.high_risk_count || 0))
+                h('span', { className: 'badge hot' }, 'Uy tín: ' + (crm.trusted_count || 0)),
+                h('span', { className: 'badge review' }, 'Nguy cơ bom: ' + (crm.high_risk_count || 0))
               )
             ),
             h(
@@ -1050,7 +1050,7 @@
                 className: 'tab-btn' + (activeTab === 'operations' ? ' active' : ''),
                 onClick: () => setActiveTab('operations')
               },
-              '⚡ Vận hành Live (Guardrailed Autonomous Agent)'
+              'Vận hành Live (Guardrailed Autonomous Agent)'
             ),
             h(
               'button',
@@ -1062,7 +1062,7 @@
                   fetchTposReport(tposFilters);
                 }
               },
-              '📊 Báo cáo chuẩn TPos (5 Phân hệ)'
+              'Báo cáo chuẩn TPos (5 Phân hệ)'
             )
           ),
           activeTab === 'reports'
@@ -1226,7 +1226,7 @@
                       style: { background: '#4f46e5' },
                       onClick: () => copyConfirmFormLink(null)
                     },
-                    copiedForm === 'all' ? 'Copied Form Link ✓' : 'Copy Form Link'
+                    copiedForm === 'all' ? 'Copied Form Link ' : 'Copy Form Link'
                   ),
                   (formBaseUrl || '').trim()
                     ? h(
@@ -1348,7 +1348,7 @@
                                 style: { background: '#334155' },
                                 onClick: () => copyConfirmFormLink(o.order_id, o.confirm_url)
                               },
-                              copiedForm === o.order_id ? 'Copied ✓' : 'Copy Link'
+                              copiedForm === o.order_id ? 'Copied ' : 'Copy Link'
                             )
                           : null,
                         o.status !== 'cancelled'
@@ -1414,7 +1414,7 @@
               h(
                 'h3',
                 { style: { margin: 0, color: '#fbbf24' } },
-                '⚠ Needs Human Review Queue (' +
+                'Needs Human Review Queue (' +
                   comments.filter((c) => c.needs_human_review || c.action_lane === 'policy_deflection').length +
                   ')'
               ),
@@ -1461,7 +1461,7 @@
                             disabled: reviewingId === c.comment_id,
                             onClick: () => handleReviewAction(c.comment_id, 'approve', c.answer_draft?.answer || '')
                           },
-                          '✓ Approve'
+                          'Approve'
                         ),
                         h(
                           'button',
@@ -1472,7 +1472,7 @@
                             disabled: reviewingId === c.comment_id,
                             onClick: () => handleReviewAction(c.comment_id, 'edit', c.answer_draft?.answer || '')
                           },
-                          '✎ Edit & Save'
+                          'Edit & Save'
                         ),
                         h(
                           'button',
@@ -1482,7 +1482,7 @@
                             disabled: reviewingId === c.comment_id,
                             onClick: () => handleReviewAction(c.comment_id, 'dismiss', '')
                           },
-                          '✕ Dismiss'
+                          'Dismiss'
                         )
                       )
                     )
@@ -1508,8 +1508,8 @@
                       'span',
                       { className: 'badge ' + (c.intent_source === 'local_model' ? 'ml' : 'muted') },
                       c.intent_source === 'local_model'
-                        ? '🤖 Local ML' + (c.intent_confidence != null ? ' (' + Number(c.intent_confidence).toFixed(2) + ')' : '')
-                        : '⚡ Rules'
+                        ? 'Local ML' + (c.intent_confidence != null ? ' (' + Number(c.intent_confidence).toFixed(2) + ')' : '')
+                        : 'Rules'
                     ),
                     c.synthesis_source && c.synthesis_source !== 'none'
                       ? h(
@@ -1526,12 +1526,12 @@
                                     : 'muted')
                           },
                           c.synthesis_source === 'ollama_llm'
-                            ? '🧠 Ollama LLM'
+                            ? 'Ollama LLM'
                             : c.synthesis_source === 'rag_grounded'
-                              ? '📚 RAG Grounded'
+                              ? 'RAG Grounded'
                               : c.synthesis_source === 'order_engine'
-                                ? '🛒 Order Engine'
-                                : '📝 Template'
+                                ? 'Order Engine'
+                                : 'Template'
                         )
                       : null,
                     c.processing_ms != null

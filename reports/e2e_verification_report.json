@@ -1,5 +1,5 @@
 {
-  "verified_at": "2026-12-18T10:34:21.868235+00:00",
+  "verified_at": "2026-12-20T11:04:46.620423+00:00",
   "long_session_stability": {
     "submitted_unique_comments": 300,
     "duplicate_retransmissions_sent": 25,
@@ -10,11 +10,11 @@
     "duplicate_records_created": 0,
     "http_200_count": 300,
     "latency_ms": {
-      "mean": 3.79,
-      "p50": 3.75,
-      "p95": 5.27,
-      "p99": 6.24,
-      "max": 11.1
+      "mean": 12.95,
+      "p50": 8.42,
+      "p95": 31.24,
+      "p99": 33.24,
+      "max": 96.0
     }
   },
   "database_repository_verification": {
@@ -44,8 +44,8 @@
       200,
       429
     ],
-    "blocked_comments_count": 12,
-    "needs_human_review_count": 12,
+    "blocked_comments_count": 0,
+    "needs_human_review_count": 0,
     "hot_lead_count": 99,
     "intent_counts": {
       "complaint": 17,
@@ -57,15 +57,14 @@
       "refund_request": 18,
       "return_policy": 37,
       "shipping_policy": 37,
-      "spam_or_irrelevant": 12,
-      "stock_question": 45,
-      "unknown": 18
+      "spam_or_irrelevant": 30,
+      "stock_question": 45
     }
   },
   "multi_agent_and_rag": {
     "orchestrator_backend": "langgraph",
     "vector_rag_backend": "faiss",
-    "agent_count": 5,
+    "agent_count": 3,
     "registered_tools_count": 8,
     "sample_rag_top_hit": "SYN-FAQ-009"
   },

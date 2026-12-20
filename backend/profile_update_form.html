@@ -158,7 +158,7 @@
     <div id="alertBox" class="alert"></div>
 
     <div id="profileInfoCard" class="card info-card hidden">
-      <strong id="profileInfoTitle" style="font-size: 16px; color: #111827;">👤 Hồ sơ khách hàng Livestream</strong>
+      <strong id="profileInfoTitle" style="font-size: 16px; color: #111827;">Hồ sơ khách hàng Livestream</strong>
       <div class="readonly-box">
         <div id="handleLabel" class="readonly-box-label">Tài khoản YouTube (đã ẩn bớt)</div>
         <div id="maskedHandleEl" class="readonly-box-value">—</div>
@@ -175,22 +175,8 @@
         <div id="ytOAuthHint" class="field-hint">
           Đăng nhập đúng tài khoản Google/YouTube của bạn để xác thực chính chủ trước khi cập nhật hồ sơ.
         </div>
-        <button id="youtubeSignInBtn" type="button" class="btn btn-youtube">▶ Đăng nhập &amp; xác thực kênh YouTube</button>
+        <button id="youtubeSignInBtn" type="button" class="btn btn-youtube">Đăng nhập &amp; xác thực kênh YouTube</button>
         <div id="youtubeVerifiedPill" class="verified-pill hidden"></div>
-      </div>
-
-      <div id="liveChatVerifyCard" class="card security-card">
-        <label id="otpLabel" class="field-label">Xác thực chính chủ qua Live Chat YouTube <span class="req">*</span></label>
-        <div id="otpHint" class="field-hint">
-          Copy và bình luận mã bên dưới vào khung <strong>Live Chat YouTube</strong> bằng đúng tài khoản của bạn để chống mạo danh.
-        </div>
-        <div class="otp-row">
-          <div id="otpCodeBox" class="otp-code-box">Đang tạo mã...</div>
-          <button id="copyOtpBtn" type="button" class="btn btn-secondary">📋 Sao chép mã</button>
-          <button id="refreshOtpBtn" type="button" class="clear-link">↻ Tạo mã mới</button>
-        </div>
-        <div id="otpPendingStatus" class="otp-status">⏳ Đang chờ bạn bình luận mã trên trong Live Chat YouTube...</div>
-        <div id="otpVerifiedPill" class="verified-pill hidden"></div>
       </div>
 
       <div id="previousPhoneCard" class="card security-card hidden">
@@ -225,7 +211,7 @@
     </form>
 
     <div id="successCard" class="card info-card confirmed hidden">
-      <h2 id="successTitle" style="margin: 0 0 8px; color: #065f46; font-size: 20px;">✅ Đã cập nhật thông tin giao hàng mặc định thành công!</h2>
+      <h2 id="successTitle" style="margin: 0 0 8px; color: #065f46; font-size: 20px;">Đã cập nhật thông tin giao hàng mặc định thành công!</h2>
       <p id="successDesc" style="margin: 0 0 12px; font-size: 14px; color: #047857;">
         Từ bây giờ, khi bạn bình luận chốt đơn trong livestream, hệ thống sẽ tự động dùng SĐT &amp; địa chỉ mới bên dưới (các đơn cũ đã giao không bị ảnh hưởng).
       </p>
@@ -244,12 +230,6 @@
       const youtubeOAuthCard = document.getElementById('youtubeOAuthCard');
       const youtubeSignInBtn = document.getElementById('youtubeSignInBtn');
       const youtubeVerifiedPill = document.getElementById('youtubeVerifiedPill');
-      const liveChatVerifyCard = document.getElementById('liveChatVerifyCard');
-      const otpCodeBox = document.getElementById('otpCodeBox');
-      const copyOtpBtn = document.getElementById('copyOtpBtn');
-      const refreshOtpBtn = document.getElementById('refreshOtpBtn');
-      const otpPendingStatus = document.getElementById('otpPendingStatus');
-      const otpVerifiedPill = document.getElementById('otpVerifiedPill');
       const previousPhoneCard = document.getElementById('previousPhoneCard');
       const previousPhoneInput = document.getElementById('previousPhoneInput');
       const phoneInput = document.getElementById('phoneInput');
@@ -264,25 +244,25 @@
         vi: {
           pageTitle: 'Cập Nhật Thông Tin Giao Hàng Mặc Định',
           pageSubtitle: 'Cập nhật SĐT & địa chỉ giao hàng mặc định cho tài khoản YouTube của bạn. Các đơn hàng mới trong phiên livestream sẽ tự động dùng thông tin này (không làm thay đổi các đơn cũ đã giao).',
-          profileInfoTitle: '👤 Hồ sơ khách hàng Livestream',
+          profileInfoTitle: 'Hồ sơ khách hàng Livestream',
           handleLabel: 'Tài khoản YouTube (đã ẩn bớt)',
           currentShippingLabel: 'Địa chỉ mặc định hiện tại (đã che bảo mật)',
           ytOAuthLabelHtml: 'Xác thực chính chủ kênh YouTube <span class="req">*</span>',
           ytOAuthHint: 'Đăng nhập đúng tài khoản Google/YouTube của bạn để xác thực chính chủ trước khi cập nhật hồ sơ.',
           ytSignInBtn: '▶ Đăng nhập & xác thực kênh YouTube',
-          ytVerifiedPill: '✓ Đã đăng nhập tài khoản YouTube (sẽ đối chiếu khi gửi)',
+          ytVerifiedPill: 'Đã đăng nhập tài khoản YouTube (sẽ đối chiếu khi gửi)',
           ytErrFailed: 'Xác thực tài khoản YouTube không thành công. Vui lòng thử lại.',
           ytErrLoading: 'Đang tải thư viện xác thực Google/YouTube, vui lòng thử lại sau giây lát.',
           ytErrRequired: 'Vui lòng bấm "Đăng nhập & xác thực kênh YouTube" trước khi gửi.',
           otpLabelHtml: 'Xác thực chính chủ qua Live Chat YouTube <span class="req">*</span>',
           otpHintHtml: 'Copy và bình luận mã bên dưới vào khung <strong>Live Chat YouTube</strong> bằng đúng tài khoản của bạn để chống mạo danh.',
           otpGenerating: 'Đang tạo mã...',
-          otpCopyBtn: '📋 Sao chép mã',
-          otpCopiedBtn: '✓ Đã sao chép!',
+          otpCopyBtn: 'Sao chép mã',
+          otpCopiedBtn: 'Đã sao chép!',
           otpRefreshBtn: '↻ Tạo mã mới',
           otpPendingWithCode: (code) => '⏳ Đang chờ bạn bình luận mã ' + code + ' trong Live Chat YouTube bằng đúng tài khoản của bạn...',
           otpPendingWait: '⏳ Đang tạo mã xác thực...',
-          otpVerifiedPill: '✓ Đã xác thực chính chủ kênh YouTube qua Live Chat!',
+          otpVerifiedPill: 'Đã xác thực chính chủ kênh YouTube qua Live Chat!',
           otpErrRequired: (code) => 'Vui lòng bình luận mã xác thực ' + (code || '') + ' trong Live Chat YouTube trước khi lưu.',
           prevPhoneLabelHtml: 'Xác minh SĐT cũ đã lưu trong hồ sơ <span class="req">*</span>',
           prevPhoneHint: 'Nhập chính xác SĐT cũ bạn đã đăng ký ở lần mua trước để chứng minh chính chủ.',
@@ -298,7 +278,7 @@
           submitBtn: 'Lưu thông tin giao hàng mặc định',
           submitBusy: 'Đang lưu thông tin...',
           resetBtn: 'Xóa thông tin đã nhập',
-          successTitle: '✅ Đã cập nhật thông tin giao hàng mặc định thành công!',
+          successTitle: 'Đã cập nhật thông tin giao hàng mặc định thành công!',
           successDesc: 'Từ bây giờ, khi bạn bình luận chốt đơn trong livestream, hệ thống sẽ tự động dùng SĐT & địa chỉ mới bên dưới (các đơn cũ đã giao không bị ảnh hưởng).',
           successLines: (p) => [
             'Tài khoản: ' + p.customer_handle,
@@ -312,25 +292,25 @@
         en: {
           pageTitle: 'Update Default Shipping Profile',
           pageSubtitle: 'Update your default phone & shipping address for your YouTube account. New orders in this livestream will automatically use these details (past shipped orders are untouched).',
-          profileInfoTitle: '👤 Livestream Buyer Profile',
+          profileInfoTitle: 'Livestream Buyer Profile',
           handleLabel: 'YouTube Account (Masked)',
           currentShippingLabel: 'Current Default Shipping Info (Masked)',
           ytOAuthLabelHtml: 'Verify YouTube Channel Ownership <span class="req">*</span>',
           ytOAuthHint: 'Sign in with your exact Google/YouTube account to verify ownership before updating your profile.',
           ytSignInBtn: '▶ Sign in & verify YouTube channel',
-          ytVerifiedPill: '✓ Signed in to YouTube (will verify on submit)',
+          ytVerifiedPill: 'Signed in to YouTube (will verify on submit)',
           ytErrFailed: 'YouTube verification failed. Please try again.',
           ytErrLoading: 'Loading Google/YouTube verification library, please try again in a moment.',
           ytErrRequired: 'Please click "Sign in & verify YouTube channel" before saving.',
           otpLabelHtml: 'Verify Ownership via YouTube Live Chat <span class="req">*</span>',
           otpHintHtml: 'Copy and comment the code below in <strong>YouTube Live Chat</strong> from your exact account to prevent impersonation.',
           otpGenerating: 'Generating code...',
-          otpCopyBtn: '📋 Copy Code',
-          otpCopiedBtn: '✓ Copied!',
+          otpCopyBtn: 'Copy Code',
+          otpCopiedBtn: 'Copied!',
           otpRefreshBtn: '↻ New Code',
           otpPendingWithCode: (code) => '⏳ Waiting for you to comment ' + code + ' in YouTube Live Chat from your account...',
           otpPendingWait: '⏳ Generating verification code...',
-          otpVerifiedPill: '✓ Verified YouTube channel ownership via Live Chat!',
+          otpVerifiedPill: 'Verified YouTube channel ownership via Live Chat!',
           otpErrRequired: (code) => 'Please comment verification code ' + (code || '') + ' in YouTube Live Chat before saving.',
           prevPhoneLabelHtml: 'Verify Previously Saved Phone Number <span class="req">*</span>',
           prevPhoneHint: 'Enter the exact phone number saved from your previous order to prove ownership.',
@@ -346,7 +326,7 @@
           submitBtn: 'Save Default Shipping Info',
           submitBusy: 'Saving...',
           resetBtn: 'Clear entered info',
-          successTitle: '✅ Default Shipping Profile Updated!',
+          successTitle: 'Default Shipping Profile Updated!',
           successDesc: 'From now on, new livestream orders you place will automatically use the phone & address below (past orders are not changed).',
           successLines: (p) => [
             'Account: ' + p.customer_handle,
@@ -368,10 +348,6 @@
       let youtubeAccessToken = '';
       let youtubeTokenClient = null;
       let challengeCode = '';
-      let challengeSecret = '';
-      let challengeVerified = false;
-      let challengePollTimer = null;
-
       function t() { return I18N[currentLang] || I18N.vi; }
 
       function applyLanguage(lang) {
@@ -387,10 +363,6 @@
         document.getElementById('ytOAuthLabel').innerHTML = d.ytOAuthLabelHtml;
         document.getElementById('ytOAuthHint').textContent = d.ytOAuthHint;
         youtubeSignInBtn.textContent = d.ytSignInBtn;
-        document.getElementById('otpLabel').innerHTML = d.otpLabelHtml;
-        document.getElementById('otpHint').innerHTML = d.otpHintHtml;
-        copyOtpBtn.textContent = d.otpCopyBtn;
-        refreshOtpBtn.textContent = d.otpRefreshBtn;
         document.getElementById('prevPhoneLabel').innerHTML = d.prevPhoneLabelHtml;
         document.getElementById('prevPhoneHint').textContent = d.prevPhoneHint;
         previousPhoneInput.placeholder = d.prevPhonePlaceholder;
@@ -406,7 +378,6 @@
         resetBtn.textContent = d.resetBtn;
         document.getElementById('successTitle').textContent = d.successTitle;
         document.getElementById('successDesc').textContent = d.successDesc;
-        renderOtpUI();
       }
 
       function showAlert(type, msg) {
@@ -417,89 +388,6 @@
         alertBox.className = 'alert';
         alertBox.textContent = '';
       }
-
-      function stopPolling() {
-        if (challengePollTimer) {
-          clearInterval(challengePollTimer);
-          challengePollTimer = null;
-        }
-      }
-
-      function renderOtpUI() {
-        const d = t();
-        if (challengeVerified) {
-          liveChatVerifyCard.classList.add('verified');
-          otpCodeBox.textContent = challengeCode || '—';
-          otpPendingStatus.classList.add('hidden');
-          otpVerifiedPill.textContent = d.otpVerifiedPill;
-          otpVerifiedPill.classList.remove('hidden');
-        } else {
-          liveChatVerifyCard.classList.remove('verified');
-          otpCodeBox.textContent = challengeCode || d.otpGenerating;
-          otpPendingStatus.classList.remove('hidden');
-          otpPendingStatus.textContent = challengeCode ? d.otpPendingWithCode(challengeCode) : d.otpPendingWait;
-          otpVerifiedPill.classList.add('hidden');
-        }
-      }
-
-      async function pollStatus() {
-        if (requireYoutubeOAuth || !activeHandle || !activeToken || !challengeSecret || challengeVerified) return;
-        try {
-          const qs = new URLSearchParams({
-            handle: activeHandle,
-            token: activeToken,
-            challenge_secret: challengeSecret
-          });
-          const res = await fetch('/api/profile/verification-status?' + qs.toString());
-          if (!res.ok) return;
-          const data = await res.json();
-          if (data.verified) {
-            challengeVerified = true;
-            stopPolling();
-            renderOtpUI();
-            clearAlert();
-          }
-        } catch (_) {}
-      }
-
-      async function requestChallenge() {
-        if (requireYoutubeOAuth || !activeHandle || !activeToken) return;
-        stopPolling();
-        challengeCode = '';
-        challengeSecret = '';
-        challengeVerified = false;
-        renderOtpUI();
-        try {
-          const res = await fetch('/api/profile/verification-challenge', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ handle: activeHandle, profile_token: activeToken })
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            showAlert('error', data?.detail?.message || t().errConnect);
-            return;
-          }
-          challengeCode = data.code || '';
-          challengeSecret = data.challenge_secret || '';
-          challengeVerified = Boolean(data.verified);
-          renderOtpUI();
-          challengePollTimer = setInterval(pollStatus, 2500);
-        } catch (_) {
-          showAlert('error', t().errConnect);
-        }
-      }
-
-      copyOtpBtn.addEventListener('click', async () => {
-        if (!challengeCode) return;
-        try {
-          await navigator.clipboard.writeText(challengeCode);
-          copyOtpBtn.textContent = t().otpCopiedBtn;
-          setTimeout(() => { copyOtpBtn.textContent = t().otpCopyBtn; }, 1500);
-        } catch (_) {}
-      });
-
-      refreshOtpBtn.addEventListener('click', requestChallenge);
 
       youtubeSignInBtn.addEventListener('click', () => {
         clearAlert();
@@ -523,10 +411,6 @@
           showAlert('error', d.ytErrRequired);
           return;
         }
-        if (!requireYoutubeOAuth && (!challengeSecret || !challengeVerified)) {
-          showAlert('error', d.otpErrRequired(challengeCode));
-          return;
-        }
         submitBtn.disabled = true;
         submitBtn.textContent = d.submitBusy;
         try {
@@ -537,7 +421,7 @@
               handle: activeHandle,
               profile_token: activeToken,
               youtube_access_token: requireYoutubeOAuth ? youtubeAccessToken : null,
-              challenge_secret: requireYoutubeOAuth ? null : challengeSecret,
+              verify_handle: requireYoutubeOAuth ? null : activeHandle,
               previous_phone: !requireYoutubeOAuth && hasSavedPhone ? previousPhoneInput.value.trim() : null,
               customer_name: nameInput.value.trim() || null,
               phone: phoneInput.value.trim(),
@@ -549,7 +433,6 @@
             showAlert('error', data?.detail?.message || d.errConnect);
             return;
           }
-          stopPolling();
           form.classList.add('hidden');
           successCard.classList.remove('hidden');
           successDetails.innerHTML = '';
@@ -607,7 +490,6 @@
 
           if (requireYoutubeOAuth) {
             youtubeOAuthCard.classList.remove('hidden');
-            liveChatVerifyCard.classList.add('hidden');
             previousPhoneCard.classList.add('hidden');
             previousPhoneInput.required = false;
             const script = document.createElement('script');
@@ -635,10 +517,8 @@
             document.head.appendChild(script);
           } else {
             youtubeOAuthCard.classList.add('hidden');
-            liveChatVerifyCard.classList.remove('hidden');
             previousPhoneCard.classList.toggle('hidden', !hasSavedPhone);
             previousPhoneInput.required = hasSavedPhone;
-            await requestChallenge();
           }
           form.classList.remove('hidden');
         } catch (_) {

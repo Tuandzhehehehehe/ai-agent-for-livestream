@@ -200,7 +200,7 @@
       .replace(/\s+/g, ' ')
       .trim();
     if (!cleaned) return [];
-    const prefix = handle ? `🤖 @${handle} ` : '🤖 ';
+    const prefix = handle ? `[AI] @${handle} ` : '[AI] ';
     const full = `${prefix}${cleaned}`;
     if (full.length <= maxLen) return [full];
 
@@ -759,10 +759,10 @@
 
     if (record.chat_send_status) {
       const statusLabels = {
-        queued: ['Chat: Queued ⏳', ''],
-        sent: ['Chat: Sent ✓', ' is-answered'],
-        failed: ['Chat: Send Failed ⚠', ' is-error'],
-        blocked_or_restricted: ['Chat: Restricted ⛔', ' is-review']
+        queued: ['Chat: Queued', ''],
+        sent: ['Chat: Sent', ' is-answered'],
+        failed: ['Chat: Send Failed', ' is-error'],
+        blocked_or_restricted: ['Chat: Restricted', ' is-review']
       };
       const [labelTxt, extraCls] = statusLabels[record.chat_send_status] || [
         `Chat: ${record.chat_send_status}`,
@@ -948,13 +948,13 @@
 
     const statusSuffix =
       record.chat_send_status === 'sent'
-        ? ' [Chat: Sent ✓]'
+        ? ' [Chat: Sent]'
         : record.chat_send_status === 'failed'
-          ? ' [Chat: Send Failed ⚠]'
+          ? ' [Chat: Send Failed]'
           : record.chat_send_status === 'blocked_or_restricted'
-            ? ' [Chat: Restricted ⛔]'
+            ? ' [Chat: Restricted]'
             : record.chat_send_status === 'queued'
-              ? ' [Chat: Queued ⏳]'
+              ? ' [Chat: Queued]'
               : '';
     chip.title = `${record.sender}: ${record.text}${statusSuffix}`;
 
@@ -965,10 +965,10 @@
     ];
     if (record.chat_send_status) {
       const iconMap = {
-        sent: '✓',
-        failed: '⚠',
-        blocked_or_restricted: '⛔',
-        queued: '⏳'
+        sent: 'OK',
+        failed: 'ERR',
+        blocked_or_restricted: 'BLK',
+        queued: '...'
       };
       const statusBadge = el(
         'span',

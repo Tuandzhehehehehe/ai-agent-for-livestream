@@ -96,7 +96,6 @@ class AppRuntime:
         ).encode("utf-8")
         self.confirm_rate_limiter = ViewerRateLimiter(max_comments=20, window_seconds=60)
         self.confirm_fail_limiter = ViewerRateLimiter(max_comments=5, window_seconds=300)
-        self.order_verification_challenges: dict[str, dict[str, Any]] = {}
 
         self.orchestrator = MultiAgentOrchestrator(
             intent_model=self.intent_model,

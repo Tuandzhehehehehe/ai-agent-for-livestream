@@ -11,11 +11,7 @@ from fastapi.responses import HTMLResponse
 from backend.database import DatabaseError, OrderStatus
 from backend.order_service import (
     confirm_order_from_form,
-    create_order_verification_challenge,
-    create_profile_verification_challenge,
     expire_stale_pending_orders,
-    get_order_verification_status,
-    get_profile_verification_status,
     get_public_profile_summary,
     lookup_order_for_confirmation,
     public_order_summary,
@@ -27,8 +23,6 @@ from backend.schemas import (
     FormUrlSettingsRequest,
     OrderConfirmFormRequest,
     OrderUpdateStatusRequest,
-    OrderVerificationChallengeRequest,
-    ProfileChallengeRequest,
     ProfileUpdateRequest,
 )
 
@@ -134,43 +128,8 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
         return {
             "youtube_oauth_client_id": client_id,
             "require_youtube_oauth": bool(client_id),
-            "verification_mode": "youtube_oauth" if client_id else "live_chat_otp",
+            "verification_mode": "youtube_oauth" if client_id else "handle",
         }
-
-    @router.post("/api/orders/{order_id}/verification-challenge")
-    async def create_order_challenge(
-        request: Request,
-        order_id: str,
-        payload: OrderVerificationChallengeRequest,
-    ) -> dict[str, Any]:
-        _enforce_confirm_rate_limit(request)
-        found = await lookup_order_for_confirmation(rt, order_id=order_id)
-        if found is None or not rt.verify_confirm_token(found.order_id, payload.confirm_token):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "invalid_confirm_token",
-                    "message": "Mã đơn hàng hoặc mã bảo mật (token) không hợp lệ.",
-                },
-            )
-        return create_order_verification_challenge(rt, found)
-
-    @router.get("/api/orders/{order_id}/verification-status")
-    async def check_order_challenge_status(
-        order_id: str,
-        token: str = Query(..., min_length=8),
-        challenge_secret: str = Query(..., min_length=8),
-    ) -> dict[str, Any]:
-        found = await lookup_order_for_confirmation(rt, order_id=order_id)
-        if found is None or not rt.verify_confirm_token(found.order_id, token):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "invalid_confirm_token",
-                    "message": "Mã đơn hàng hoặc mã bảo mật (token) không hợp lệ.",
-                },
-            )
-        return get_order_verification_status(rt, found.order_id, challenge_secret)
 
     @router.get("/api/orders/lookup")
     async def lookup_public_order(
@@ -241,38 +200,6 @@ def build_orders_router(rt: AppRuntime) -> APIRouter:
                 },
             )
         return {"found": True, "profile": await get_public_profile_summary(rt, handle)}
-
-    @router.post("/api/profile/verification-challenge")
-    async def create_profile_challenge(
-        request: Request,
-        payload: ProfileChallengeRequest,
-    ) -> dict[str, Any]:
-        _enforce_confirm_rate_limit(request)
-        if not rt.verify_profile_token(payload.handle, payload.profile_token):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "invalid_profile_token",
-                    "message": "Link cập nhật hồ sơ không hợp lệ.",
-                },
-            )
-        return create_profile_verification_challenge(rt, payload.handle)
-
-    @router.get("/api/profile/verification-status")
-    async def check_profile_challenge_status(
-        handle: str = Query(..., min_length=1),
-        token: str = Query(..., min_length=8),
-        challenge_secret: str = Query(..., min_length=8),
-    ) -> dict[str, Any]:
-        if not rt.verify_profile_token(handle, token):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "invalid_profile_token",
-                    "message": "Link cập nhật hồ sơ không hợp lệ.",
-                },
-            )
-        return get_profile_verification_status(rt, handle, challenge_secret)
 
     @router.post("/api/profile/update")
     async def update_profile_via_web_form(

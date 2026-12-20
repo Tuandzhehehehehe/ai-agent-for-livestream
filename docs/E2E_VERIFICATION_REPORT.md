@@ -13,8 +13,8 @@ Báo cáo kiểm thử tự động xác minh luồng thu thập bình luận li
 | Số bình luận khôi phục khi khởi động lại (`Cold-Start Repository Read`) | 300 |
 | Số bình luận bị mất (`Lost comments`) | **0** |
 | Số bản ghi bị nhân đôi (`Duplicate records`) | **0** |
-| Độ trễ xử lý trung bình (`Mean latency`) | 3.79 ms |
-| Độ trễ phân vị `p50 / p95 / p99` | 3.75 ms / 5.27 ms / 6.24 ms |
+| Độ trễ xử lý trung bình (`Mean latency`) | 12.95 ms |
+| Độ trễ phân vị `p50 / p95 / p99` | 8.42 ms / 31.24 ms / 33.24 ms |
 
 ## 2. Xác minh Database Design (`livestream_sales_db` - 13 Collections & 7 Redis Key Patterns)
 
@@ -35,13 +35,13 @@ Báo cáo kiểm thử tự động xác minh luồng thu thập bình luận li
 ## 3. Kiểm chứng Rate Limit, Moderation & Phân loại Ý định
 
 - **Kiểm thử Burst Rate Limit (6 bình luận liên tiếp từ 1 viewer):** `[200, 200, 200, 200, 200, 429]` (5 bình luận đầu `200 OK`, bình luận thứ 6 bị chặn `429 Too Many Requests`).
-- **Số bình luận vi phạm bị chặn (`moderation_status=blocked`):** `12`
-- **Số bình luận chuyển người vận hành (`needs_human_review`):** `12`
+- **Số bình luận vi phạm bị chặn (`moderation_status=blocked`):** `0`
+- **Số bình luận chuyển người vận hành (`needs_human_review`):** `0`
 - **Số khách hàng tiềm năng cao (`hot_lead_count`):** `99`
 
 ## 4. Kiểm chứng Multi-Agent, Vector RAG & Nhãn giao diện Extension
 
-- **Multi-Agent Orchestrator:** `langgraph` (5 agents, 8 function-calling tools).
+- **Multi-Agent Orchestrator:** `langgraph` (3 agents, 8 function-calling tools).
 - **Vector RAG Backend:** `faiss` (top hit mẫu: `SYN-FAQ-009`).
 - **Nhãn gây hiểu nhầm `Auto Replied` trong Extension:** `0` (đã thay thế hoàn toàn bằng `1` nhãn `Draft Ready`).
 - **Đảm bảo chế độ Draft (`is_draft=True`, không tự gửi vào YouTube Live Chat):** `True`.

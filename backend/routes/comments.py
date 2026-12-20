@@ -30,7 +30,6 @@ from backend.order_parser import (
 from backend.order_service import (
     process_auto_order_intent,
     process_followup_shipping_comment,
-    verify_live_chat_challenge_comment,
 )
 from backend.schemas import (
     MAX_STORED_COMMENTS,
@@ -183,34 +182,20 @@ def build_comments_router(rt: AppRuntime) -> APIRouter:
             moderator=rt.moderator,
         )
 
-        verified_order_id = (
-            verify_live_chat_challenge_comment(rt, payload.sender, payload.text)
-            if result.moderation_status == "allowed" and author_type not in {"owner", "moderator"}
-            else None
+        if result.moderation_status == "allowed" and author_type not in {"owner", "moderator"}:
+            await enhance_vietnamese_and_live_stock_qa(rt, payload.text, result)
+
+        can_attempt_order = (
+            result.moderation_status == "allowed"
+            and author_type not in {"owner", "moderator"}
+            and not is_bot_echo_text(payload.text)
         )
+        order_attempt = parse_order_request(payload.text) if can_attempt_order else None
 
-        if verified_order_id is not None:
-            result.intent = "consequential_action"
-            result.action_lane = "silent_drop"
-            result.incident_logged = False
-            result.needs_human_review = False
-            result.reason = f"Verified order #{verified_order_id} ownership via live chat OTP"
-            result.answer_draft = None
-        else:
-            if result.moderation_status == "allowed" and author_type not in {"owner", "moderator"}:
-                await enhance_vietnamese_and_live_stock_qa(rt, payload.text, result)
-
-            can_attempt_order = (
-                result.moderation_status == "allowed"
-                and author_type not in {"owner", "moderator"}
-                and not is_bot_echo_text(payload.text)
-            )
-            order_attempt = parse_order_request(payload.text) if can_attempt_order else None
-
-            if order_attempt is not None:
-                await process_auto_order_intent(rt, payload, order_attempt, result)
-            elif can_attempt_order:
-                await process_followup_shipping_comment(rt, payload, result)
+        if order_attempt is not None:
+            await process_auto_order_intent(rt, payload, order_attempt, result)
+        elif can_attempt_order:
+            await process_followup_shipping_comment(rt, payload, result)
 
         thread = rt.threads_by_comment.setdefault(result.comment_id, [])
         draft_ready = bool(

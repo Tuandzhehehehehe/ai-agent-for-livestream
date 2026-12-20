@@ -57,8 +57,6 @@ logger = logging.getLogger(__name__)
 
 _FREESHIP_THRESHOLD = 30.0
 _STANDARD_SHIPPING_FEE = 4.99
-_CHALLENGE_TTL_SECONDS = 600
-_CHALLENGE_CODE_PATTERN = re.compile(r"\b(XN-\d{4})\b", re.IGNORECASE)
 _LOCKED_ORDER_STATUSES = frozenset(
     {
         "cancelled",
@@ -152,183 +150,6 @@ def normalize_account_key(val: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (val or "").strip().lstrip("@").casefold())
 
 
-def _prune_expired_challenges(rt: AppRuntime) -> None:
-    now = time.time()
-    expired = [
-        secret
-        for secret, rec in rt.order_verification_challenges.items()
-        if rec.get("used") or float(rec.get("expires_at", 0.0)) <= now
-    ]
-    for secret in expired:
-        rt.order_verification_challenges.pop(secret, None)
-
-
-def create_order_verification_challenge(
-    rt: AppRuntime,
-    order_doc: OrderDocument,
-) -> dict[str, Any]:
-    """Create a one-time live-chat OTP challenge bound to a secret browser token."""
-    _prune_expired_challenges(rt)
-    active_codes = {
-        str(rec.get("code", "")).upper()
-        for rec in rt.order_verification_challenges.values()
-        if not rec.get("used")
-    }
-    code = ""
-    for _ in range(30):
-        candidate = f"XN-{secrets.randbelow(9000) + 1000}"
-        if candidate not in active_codes:
-            code = candidate
-            break
-    if not code:
-        code = f"XN-{secrets.randbelow(9000) + 1000}"
-
-    challenge_secret = secrets.token_urlsafe(24)
-    expected_keys = {
-        k
-        for k in (
-            normalize_account_key(order_doc.customer_handle),
-            normalize_account_key(order_doc.customer_name),
-        )
-        if k
-    }
-    rt.order_verification_challenges[challenge_secret] = {
-        "order_id": order_doc.order_id,
-        "code": code,
-        "expected_keys": expected_keys,
-        "expires_at": time.time() + _CHALLENGE_TTL_SECONDS,
-        "verified": False,
-        "verified_by": None,
-        "used": False,
-    }
-    return {
-        "order_id": order_doc.order_id,
-        "code": code,
-        "challenge_secret": challenge_secret,
-        "expires_in_seconds": _CHALLENGE_TTL_SECONDS,
-        "verified": False,
-    }
-
-
-def get_order_verification_status(
-    rt: AppRuntime,
-    order_id: str,
-    challenge_secret: str,
-) -> dict[str, Any]:
-    """Return whether a browser's live-chat OTP challenge has been verified by the real owner."""
-    _prune_expired_challenges(rt)
-    rec = rt.order_verification_challenges.get((challenge_secret or "").strip())
-    if (
-        rec is None
-        or rec.get("order_id") != order_id
-        or rec.get("used")
-        or float(rec.get("expires_at", 0.0)) <= time.time()
-    ):
-        return {"valid": False, "verified": False}
-    verified_by = rec.get("verified_by")
-    return {
-        "valid": True,
-        "verified": bool(rec.get("verified")),
-        "verified_by": mask_handle(str(verified_by)) if verified_by else None,
-        "code": str(rec.get("code") or ""),
-    }
-
-
-def verify_live_chat_challenge_comment(
-    rt: AppRuntime,
-    sender: str,
-    text: str,
-) -> str | None:
-    """Verify an active order OTP challenge when the real YouTube account comments the code."""
-    matches = _CHALLENGE_CODE_PATTERN.findall(text or "")
-    if not matches:
-        return None
-    sender_key = normalize_account_key(sender)
-    if not sender_key:
-        return None
-    _prune_expired_challenges(rt)
-    matched_codes = {m.upper() for m in matches}
-    now = time.time()
-    for rec in rt.order_verification_challenges.values():
-        if rec.get("used") or rec.get("verified") or float(rec.get("expires_at", 0.0)) <= now:
-            continue
-        if str(rec.get("code", "")).upper() not in matched_codes:
-            continue
-        expected_keys = rec.get("expected_keys") or set()
-        if sender_key in expected_keys:
-            rec["verified"] = True
-            rec["verified_by"] = (sender or "").strip()
-            return str(rec.get("order_id") or rec.get("profile_key") or "verified")
-    return None
-
-
-def create_profile_verification_challenge(
-    rt: AppRuntime,
-    handle: str,
-) -> dict[str, Any]:
-    """Create a one-time live-chat OTP challenge for updating a customer's default shipping profile."""
-    _prune_expired_challenges(rt)
-    active_codes = {
-        str(rec.get("code", "")).upper()
-        for rec in rt.order_verification_challenges.values()
-        if not rec.get("used")
-    }
-    code = ""
-    for _ in range(30):
-        candidate = f"XN-{secrets.randbelow(9000) + 1000}"
-        if candidate not in active_codes:
-            code = candidate
-            break
-    if not code:
-        code = f"XN-{secrets.randbelow(9000) + 1000}"
-
-    challenge_secret = secrets.token_urlsafe(24)
-    profile_key = normalize_account_key(handle)
-    rt.order_verification_challenges[challenge_secret] = {
-        "target_type": "profile",
-        "profile_key": profile_key,
-        "code": code,
-        "expected_keys": {profile_key} if profile_key else set(),
-        "expires_at": time.time() + _CHALLENGE_TTL_SECONDS,
-        "verified": False,
-        "verified_by": None,
-        "used": False,
-    }
-    return {
-        "handle": mask_handle(handle),
-        "code": code,
-        "challenge_secret": challenge_secret,
-        "expires_in_seconds": _CHALLENGE_TTL_SECONDS,
-        "verified": False,
-    }
-
-
-def get_profile_verification_status(
-    rt: AppRuntime,
-    handle: str,
-    challenge_secret: str,
-) -> dict[str, Any]:
-    """Return whether a browser's profile live-chat OTP challenge has been verified."""
-    _prune_expired_challenges(rt)
-    profile_key = normalize_account_key(handle)
-    rec = rt.order_verification_challenges.get((challenge_secret or "").strip())
-    if (
-        rec is None
-        or rec.get("target_type") != "profile"
-        or rec.get("profile_key") != profile_key
-        or rec.get("used")
-        or float(rec.get("expires_at", 0.0)) <= time.time()
-    ):
-        return {"valid": False, "verified": False}
-    verified_by = rec.get("verified_by")
-    return {
-        "valid": True,
-        "verified": bool(rec.get("verified")),
-        "verified_by": mask_handle(str(verified_by)) if verified_by else None,
-        "code": str(rec.get("code") or ""),
-    }
-
-
 async def get_public_profile_summary(
     rt: AppRuntime,
     handle: str,
@@ -410,7 +231,6 @@ async def update_customer_profile_from_form(
 
     async with rt.order_lock:
         existing_phone, _, _ = await get_customer_saved_shipping(rt, customer_id, clean_handle)
-        verified_challenge: dict[str, Any] | None = None
 
         if rt.youtube_oauth_client_id:
             if not (payload.youtube_access_token or "").strip():
@@ -424,26 +244,16 @@ async def update_customer_profile_from_form(
                 )
             await verify_youtube_oauth_owner(payload.youtube_access_token or "", expected_keys)
         else:
-            _prune_expired_challenges(rt)
-            secret_key = (payload.challenge_secret or "").strip()
-            rec = rt.order_verification_challenges.get(secret_key) if secret_key else None
-            if (
-                rec is None
-                or rec.get("target_type") != "profile"
-                or rec.get("profile_key") != profile_key
-                or rec.get("used")
-                or float(rec.get("expires_at", 0.0)) <= time.time()
-                or not rec.get("verified")
-            ):
+            provided_key = normalize_account_key(payload.verify_handle or payload.handle or "")
+            if not provided_key or provided_key not in expected_keys:
                 _record_auth_failure()
                 raise HTTPException(
                     status_code=403,
                     detail={
-                        "code": "live_chat_verification_required",
-                        "message": "Chưa xác thực chính chủ! Vui lòng bình luận mã xác thực trong Live Chat YouTube bằng đúng tài khoản của bạn.",
+                        "code": "account_mismatch",
+                        "message": "Tên kênh YouTube xác nhận không khớp với chủ hồ sơ.",
                     },
                 )
-            verified_challenge = rec
             if existing_phone:
                 existing_digits = re.sub(r"\D+", "", normalize_phone_digits(existing_phone))
                 provided_prev_digits = re.sub(
@@ -471,8 +281,6 @@ async def update_customer_profile_from_form(
             address=clean_addr,
             extra_tags=("livestream_buyer", "verified_buyer"),
         )
-        if verified_challenge is not None:
-            verified_challenge["used"] = True
 
         return {
             "updated": True,
@@ -1655,7 +1463,6 @@ async def confirm_order_from_form(
         }
 
         verified_yt_channel: str | None = None
-        verified_challenge: dict[str, Any] | None = None
         if rt.youtube_oauth_client_id:
             if not (payload.youtube_access_token or "").strip():
                 _record_auth_failure(target_order.order_id)
@@ -1670,25 +1477,16 @@ async def confirm_order_from_form(
                 payload.youtube_access_token or "", expected_keys
             )
         else:
-            _prune_expired_challenges(rt)
-            secret_key = (payload.challenge_secret or "").strip()
-            rec = rt.order_verification_challenges.get(secret_key) if secret_key else None
-            if (
-                rec is None
-                or rec.get("order_id") != target_order.order_id
-                or rec.get("used")
-                or float(rec.get("expires_at", 0.0)) <= time.time()
-                or not rec.get("verified")
-            ):
+            provided_key = normalize_account_key(payload.verify_handle or "")
+            if not provided_key or provided_key not in expected_keys:
                 _record_auth_failure(target_order.order_id)
                 raise HTTPException(
                     status_code=403,
                     detail={
-                        "code": "live_chat_verification_required",
-                        "message": "Chưa xác thực chính chủ! Vui lòng bình luận mã xác thực trong Live Chat YouTube bằng đúng tài khoản đã đặt đơn (không thể tự nhập tên kênh).",
+                        "code": "account_mismatch",
+                        "message": "Tên kênh YouTube không khớp với tài khoản đã đặt đơn hàng này.",
                     },
                 )
-            verified_challenge = rec
             if is_address_change:
                 existing_phone = extract_phone_number(target_order.shipping_address or "")
                 existing_digits = re.sub(r"\D+", "", normalize_phone_digits(existing_phone or ""))
@@ -1793,10 +1591,6 @@ async def confirm_order_from_form(
             note_parts.append("[address_updated]")
         if verified_yt_channel:
             note_parts.append(f"[yt_verified:{verified_yt_channel}]")
-        if verified_challenge is not None:
-            verified_challenge["used"] = True
-            verified_by = str(verified_challenge.get("verified_by") or target_order.customer_handle)
-            note_parts.append(f"[live_chat_verified:{verified_by}]")
         if payload.note and payload.note.strip():
             note_parts.append(f"Customer note: {payload.note.strip()}")
         if target_order.notes:

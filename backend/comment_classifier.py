@@ -64,8 +64,8 @@ POLICY_DEFLECTION_TEMPLATES: dict[str, tuple[str, str]] = {
         "Livestream prices are fixed, and orders from ${freeship:.2f} automatically receive free shipping!",
     ),
     "_default": (
-        "Dạ shop đã ghi nhận câu hỏi ngoài danh mục và sẽ phản hồi chi tiết — bạn có thể nhắn thêm qua {contact} nhé!",
-        "Thanks for asking! This question is outside our live catalog — please message {contact} for full details.",
+        "Dạ hiện tại shop chưa có thông tin hoặc chưa kinh doanh sản phẩm này trên phiên live. Bạn có thể hỏi \"Shop có những sản phẩm nào?\" để xem danh mục đang bán nhé!",
+        "Sorry, we don't have that product or information in our current livestream catalog. Ask \"What products do you sell?\" to see all available items!",
     ),
 }
 
@@ -122,6 +122,11 @@ QA_PATTERNS: dict[str, re.Pattern[str]] = {
     "product_info_vi": re.compile(
         r"\b(?:thong\s+tin|thong\s+so|chat\s+lieu|kich\s+thuoc|cong\s+suat|mau\s+gi|co\s+mau"
         r"|pin\s+bao\s+lau|dung\s+sao|nhu\s+the\s+nao|tu\s+van|cho\s+(?:em\s+|minh\s+)?hoi)\b",
+        re.IGNORECASE,
+    ),
+    "product_info_en": re.compile(
+        r"\b(?:information|info|details?|specs?|specifications?|features?|describe|description"
+        r"|tell\s+me\s+(?:more\s+)?about|overview\s+of)\b",
         re.IGNORECASE,
     ),
 }
@@ -524,8 +529,18 @@ def _policy_sources(policies_by_cat: dict[str, Any], *categories: str) -> list[A
 
 
 async def _handle_catalog_list_qa(ctx: LiveQAContext) -> bool:
-    if ctx.matched_products or not QA_PATTERNS["catalog_list"].search(ctx.unaccented):
+    if not QA_PATTERNS["catalog_list"].search(ctx.unaccented):
         return False
+    asking_other_items = bool(
+        re.search(
+            r"\b(?:other|else|besides|apart\s+from|ngoai|khac)\b",
+            ctx.unaccented,
+            re.IGNORECASE,
+        )
+    )
+    if ctx.matched_products and not asking_other_items:
+        return False
+    excluded_ids = {p.id for p in ctx.matched_products} if asking_other_items else set()
 
     dataset = load_synthetic_data()
     catalog_rows: list[tuple[str, str, float, int, str]] = []
@@ -535,6 +550,8 @@ async def _handle_catalog_list_qa(ctx: LiveQAContext) -> bool:
             inventories = await ctx.rt.facade.products.list_inventory_for_store(ctx.rt.tenant_ctx, limit=200)
             inv_by_pid = {inv.product_id: inv.quantity_available for inv in inventories}
             for p in products:
+                if p.product_id in excluded_ids:
+                    continue
                 qty = inv_by_pid.get(p.product_id, 0)
                 if qty > 0:
                     catalog_rows.append((p.product_id, p.name, float(p.price), qty, p.short_description))
@@ -543,6 +560,8 @@ async def _handle_catalog_list_qa(ctx: LiveQAContext) -> bool:
 
     if not catalog_rows:
         for p in dataset.products:
+            if p.id in excluded_ids:
+                continue
             qty = await ctx.rt.get_live_stock(p.id, p.stock_quantity)
             if qty > 0:
                 catalog_rows.append((p.id, p.name, float(p.price), qty, p.description))
@@ -579,10 +598,15 @@ async def _handle_product_live_qa(ctx: LiveQAContext) -> bool:
         ctx.is_vi and bool(QA_PATTERNS["stock_vi"].search(ctx.unaccented))
     )
     asks_price = ctx.is_vi and bool(QA_PATTERNS["price_vi"].search(ctx.unaccented))
-    asks_info = ctx.is_vi and (
-        "?" in ctx.raw_text
-        or "？" in ctx.raw_text
-        or bool(QA_PATTERNS["product_info_vi"].search(ctx.unaccented))
+    asks_info = (
+        ctx.is_vi
+        and (
+            "?" in ctx.raw_text
+            or "？" in ctx.raw_text
+            or bool(QA_PATTERNS["product_info_vi"].search(ctx.unaccented))
+        )
+    ) or (
+        (not ctx.is_vi) and bool(QA_PATTERNS["product_info_en"].search(ctx.unaccented))
     )
     if not (asks_stock or asks_price or asks_info):
         return False
@@ -615,7 +639,11 @@ async def _handle_product_live_qa(ctx: LiveQAContext) -> bool:
     else:
         target_intent = "product_information"
         attrs = ", ".join(f"{k}={v}" for k, v in sorted(prod.attributes.items()))
-        ans = f"{prod.name} có giá ${prod.price:.2f}, tồn kho còn {live_qty} sản phẩm (thuộc tính: {attrs})."
+        if ctx.is_vi:
+            ans = f"{prod.name} có giá ${prod.price:.2f}, tồn kho còn {live_qty} sản phẩm (thuộc tính: {attrs})."
+        else:
+            stock_txt = f"{live_qty} in stock" if live_qty > 0 else "out of stock"
+            ans = f"{prod.name}: {prod.description} Price: ${prod.price:.2f}, {stock_txt} ({attrs})."
 
     _apply_auto_answer(ctx.result, intent=target_intent, answer=ans, sources=[source])
     return True
@@ -669,12 +697,58 @@ async def _handle_return_policy_qa(ctx: LiveQAContext) -> bool:
     return True
 
 
+_UNAVAILABLE_PRODUCT_QUERY_PATTERN = re.compile(
+    r"\b(?:do\s+you\s+(?:have|sell|carry|stock)|got\s+any|how\s+much|price|cost|in\s+stock|available"
+    r"|information|info|details?|specs?|features?|tell\s+me\s+(?:more\s+)?about"
+    r"|want\s+to\s+(?:buy|order)|would\s+like\s+to\s+(?:buy|order)|sell\s+me|can\s+i\s+(?:buy|order|get)"
+    r"|i\s+(?:want|need)\s+(?:a|an|one|\d+)|looking\s+for"
+    r"|co\s+ban|co\s+hang|con\s+hang|gia\s+bao\s+nhieu|bao\s+nhieu\s+tien|thong\s+tin|tu\s+van"
+    r"|muon\s+mua|can\s+mua|dat\s+mua|chot\s+don|ban\s+(?:cho|minh|em|toi)"
+    r"|cho\s+(?:minh|em|anh|chi|toi)\s+(?:mua|lay|dat|xem|xin))\b",
+    re.IGNORECASE,
+)
+
+
+async def _handle_unavailable_product_qa(ctx: LiveQAContext) -> bool:
+    """Politely inform the viewer when they ask about or try to buy a product not in our catalog."""
+    if ctx.matched_products:
+        return False
+    if ctx.result.action_lane == "auto_answer" and ctx.result.answer_draft is not None:
+        return False
+    if re.search(
+        r"\b(?:ord[-_]|doi\s+dia\s+chi|dia\s+chi|address|sđt|sdt|phone|da\s+mua|already\s+bought"
+        r"|change\s+(?:the\s+|my\s+)?address|update\s+(?:the\s+|my\s+)?address)\b",
+        ctx.unaccented,
+        re.IGNORECASE,
+    ):
+        return False
+    if not _UNAVAILABLE_PRODUCT_QUERY_PATTERN.search(ctx.unaccented):
+        return False
+    if len(ctx.unaccented.split()) < 3:
+        return False
+
+    is_vi_reply = ctx.is_vi or bool(
+        re.search(
+            r"\b(?:co\s+ban|co\s+hang|con\s+hang|gia\s+bao\s+nhieu|bao\s+nhieu|thong\s+tin|tu\s+van|muon\s+mua|dat\s+mua|chot\s+don|khong)\b",
+            ctx.unaccented,
+        )
+    )
+    ans = (
+        "Dạ hiện tại shop chưa có thông tin hoặc chưa kinh doanh sản phẩm này trên phiên live. Bạn có thể hỏi \"Shop có những sản phẩm nào?\" để xem danh mục đang bán nhé!"
+        if is_vi_reply
+        else "Sorry, we don't have that product or information in our current livestream catalog. Ask \"What products do you sell?\" to see all available items!"
+    )
+    _apply_auto_answer(ctx.result, intent="product_information", answer=ans, sources=[])
+    return True
+
+
 # Ordered extensible live Q&A pipeline — add new Q&A capabilities here
 _LIVE_QA_HANDLERS: tuple[LiveQAHandler, ...] = (
     _handle_catalog_list_qa,
     _handle_product_live_qa,
     _handle_shipping_policy_qa,
     _handle_return_policy_qa,
+    _handle_unavailable_product_qa,
 )
 
 
