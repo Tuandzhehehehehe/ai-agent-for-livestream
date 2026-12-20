@@ -109,6 +109,8 @@ class ClassifiedLiveComment(BaseModel):
     intent: Intent
     intent_source: Literal["rules", "local_model"] = "rules"
     intent_confidence: float | None = None
+    synthesis_source: Literal["rules_template", "rag_grounded", "ollama_llm", "order_engine", "none"] = "none"
+    processing_ms: float | None = None
     lead_score: int = 0
     lead_label: Literal["hot", "warm", "cold"] = "cold"
     action_lane: Literal["auto_answer", "policy_deflection", "silent_drop"] = "auto_answer"
@@ -156,6 +158,38 @@ class FormUrlSettingsRequest(BaseModel):
     public_base_url: str = Field(min_length=4, max_length=500)
 
 
+class OrderVerificationChallengeRequest(BaseModel):
+    """Request a one-time live-chat ownership verification challenge for an order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_token: str = Field(min_length=8, max_length=128)
+
+
+class ProfileChallengeRequest(BaseModel):
+    """Request a one-time live-chat ownership verification challenge for updating a customer profile."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    handle: str = Field(min_length=1, max_length=256)
+    profile_token: str = Field(min_length=8, max_length=128)
+
+
+class ProfileUpdateRequest(BaseModel):
+    """Customer default shipping profile update submitted via /profile."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    handle: str = Field(min_length=1, max_length=256)
+    profile_token: str = Field(min_length=8, max_length=128)
+    youtube_access_token: str | None = Field(default=None, max_length=4096)
+    challenge_secret: str | None = Field(default=None, max_length=256)
+    previous_phone: str | None = Field(default=None, max_length=64)
+    customer_name: str | None = Field(default=None, max_length=256)
+    phone: str = Field(min_length=6, max_length=64)
+    shipping_address: str = Field(min_length=4, max_length=500)
+
+
 class OrderConfirmFormRequest(BaseModel):
     """Customer order confirmation submitted via the built-in /confirm web form."""
 
@@ -163,8 +197,8 @@ class OrderConfirmFormRequest(BaseModel):
 
     order_id: str = Field(min_length=1, max_length=128)
     confirm_token: str = Field(min_length=8, max_length=128)
-    verify_handle: str | None = Field(default=None, max_length=256)
     youtube_access_token: str | None = Field(default=None, max_length=4096)
+    challenge_secret: str | None = Field(default=None, max_length=256)
     previous_phone: str | None = Field(default=None, max_length=64)
     customer_name: str | None = Field(default=None, max_length=256)
     phone: str = Field(min_length=6, max_length=64)

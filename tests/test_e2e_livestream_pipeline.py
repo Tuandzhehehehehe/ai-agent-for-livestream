@@ -1000,13 +1000,39 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertFalse(lookup_res.json()["order"]["is_locked"])
             self.assertIn("***", lookup_res.json()["order"]["customer_handle"])
 
-            # 3. Missing/invalid phone is REJECTED with 422, wrong handle is REJECTED with 403
+            # 3. Missing/invalid phone is REJECTED with 422; unverified / spoofed-handle submit is REJECTED with 403
+            def _issue_and_verify_otp(oid: str, tok: str, owner_sender: str, comment_suffix: str) -> str:
+                ch_res = client.post(
+                    f"/api/orders/{oid}/verification-challenge",
+                    json={"confirm_token": tok},
+                )
+                self.assertEqual(ch_res.status_code, 200)
+                ch_data = ch_res.json()
+                self.assertTrue(ch_data["code"].startswith("XN-"))
+                otp_comment = client.post(
+                    "/api/plugin/comments",
+                    json={
+                        "id": f"otp-verify-{oid}-{comment_suffix}",
+                        "sender": owner_sender,
+                        "text": ch_data["code"],
+                        "authorType": "viewer",
+                        "timestamp": 1791569100500,
+                    },
+                )
+                self.assertEqual(otp_comment.status_code, 200)
+                self.assertEqual(otp_comment.json()["action_lane"], "silent_drop")
+                st_res = client.get(
+                    f"/api/orders/{oid}/verification-status?token={tok}&challenge_secret={ch_data['challenge_secret']}"
+                )
+                self.assertEqual(st_res.status_code, 200)
+                self.assertTrue(st_res.json()["verified"])
+                return ch_data["challenge_secret"]
+
             bad_phone_res = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": order_id,
                     "confirm_token": confirm_token,
-                    "verify_handle": "@FormBuyer1",
                     "phone": "123456",
                     "shipping_address": "123 Nguyen Hue, District 1, HCM",
                 },
@@ -1014,32 +1040,54 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(bad_phone_res.status_code, 422)
             self.assertEqual(bad_phone_res.json()["detail"]["code"], "invalid_phone")
 
-            wrong_handle_res = client.post(
+            # Attacker cannot impersonate by typing the buyer's handle or posting the OTP from a different account!
+            attacker_ch = client.post(
+                f"/api/orders/{order_id}/verification-challenge",
+                json={"confirm_token": confirm_token},
+            ).json()
+            client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "attacker-otp-spoof-1",
+                    "sender": "@Attacker99",
+                    "text": attacker_ch["code"],
+                    "authorType": "viewer",
+                    "timestamp": 1791569100100,
+                },
+            )
+            attacker_status = client.get(
+                f"/api/orders/{order_id}/verification-status?token={confirm_token}&challenge_secret={attacker_ch['challenge_secret']}"
+            ).json()
+            self.assertFalse(attacker_status["verified"])
+
+            spoof_res = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": order_id,
                     "confirm_token": confirm_token,
-                    "verify_handle": "@Attacker99",
+                    "verify_handle": "@FormBuyer1",
+                    "challenge_secret": attacker_ch["challenge_secret"],
                     "phone": "0912345678",
                     "shipping_address": "123 Nguyen Hue, District 1, HCM",
                 },
             )
-            self.assertEqual(wrong_handle_res.status_code, 403)
-            self.assertEqual(wrong_handle_res.json()["detail"]["code"], "unauthorized_buyer_handle")
+            self.assertEqual(spoof_res.status_code, 403)
+            self.assertEqual(spoof_res.json()["detail"]["code"], "live_chat_verification_required")
 
-            # 4. Customer confirms via /api/orders/confirm with phone, address & quantity 1 -> 3 (Freeship >= $30)
+            # 4. Customer verifies via live chat OTP and confirms via /api/orders/confirm with phone, address & quantity 1 -> 3 (Freeship >= $30)
             prods_before = {
                 p["product_id"]: p["stock_quantity"]
                 for p in client.get("/api/store/products").json()["items"]
             }
             lipstick_stock_after_initial_order = prods_before["SYN-PROD-008"]
 
+            buyer_challenge_secret = _issue_and_verify_otp(order_id, confirm_token, "@FormBuyer1", "1")
             confirm_res = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": f"#{order_id}",
                     "confirm_token": confirm_token,
-                    "verify_handle": "@FormBuyer1",
+                    "challenge_secret": buyer_challenge_secret,
                     "customer_name": "Minh Duy Hoang",
                     "phone": "0912 345 678",
                     "shipping_address": "123 Nguyen Hue, District 1, HCM",
@@ -1081,7 +1129,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 json={
                     "order_id": order_id,
                     "confirm_token": confirm_token,
-                    "verify_handle": "@FormBuyer1",
+                    "challenge_secret": buyer_challenge_secret,
                     "phone": "0999888777",
                     "shipping_address": "999 Hack Street, HCM",
                     "quantity": 5,
@@ -1104,12 +1152,13 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertIn("mode=change_address", ask_addr_res["answer_draft"]["answer"])
 
             # 4c. Address change without matching previous_phone is BLOCKED (403)
+            addr_chg_secret = _issue_and_verify_otp(order_id, confirm_token, "@FormBuyer1", "addr-chg")
             bad_prev_phone = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": order_id,
                     "confirm_token": confirm_token,
-                    "verify_handle": "@FormBuyer1",
+                    "challenge_secret": addr_chg_secret,
                     "allow_address_change": True,
                     "previous_phone": "0900000000",
                     "phone": "0988777666",
@@ -1136,12 +1185,13 @@ class LivestreamEndToEndTests(unittest.TestCase):
             exp_pub = client.get(f"/api/orders/{exp_qty_id}/public?token={exp_qty_token}").json()["order"]
             self.assertTrue(exp_pub["all_quantities_locked"])
             self.assertTrue(exp_pub["items"][0]["quantity_locked"])
+            exp_secret = _issue_and_verify_otp(exp_qty_id, exp_qty_token, "@ExplicitBuyer", "exp")
             tamper_qty_res = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": exp_qty_id,
                     "confirm_token": exp_qty_token,
-                    "verify_handle": "@ExplicitBuyer",
+                    "challenge_secret": exp_secret,
                     "phone": "0912345678",
                     "shipping_address": "123 Nguyen Hue Q1",
                     "quantity": 1,
@@ -1197,12 +1247,13 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             over_id = overstock_ord["auto_order"]["order_id"]
             over_token = app.state.runtime.generate_confirm_token(over_id)
+            over_secret = _issue_and_verify_otp(over_id, over_token, "@OverstockBuyer", "over")
             over_res = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": over_id,
                     "confirm_token": over_token,
-                    "verify_handle": "@OverstockBuyer",
+                    "challenge_secret": over_secret,
                     "phone": "0912345678",
                     "shipping_address": "123 Nguyen Hue Q1",
                     "quantity": 20,
@@ -1221,7 +1272,7 @@ class LivestreamEndToEndTests(unittest.TestCase):
                 json={
                     "order_id": over_id,
                     "confirm_token": over_token,
-                    "verify_handle": "@OverstockBuyer",
+                    "challenge_secret": over_secret,
                     "phone": "0988777666",
                     "shipping_address": "45 Cau Giay, Ha Noi",
                 },
@@ -1416,12 +1467,26 @@ class LivestreamEndToEndTests(unittest.TestCase):
             ).json()
             ret1_id = ret1["auto_order"]["order_id"]
             ret1_token = app.state.runtime.generate_confirm_token(ret1_id)
+            ret1_ch = client.post(
+                f"/api/orders/{ret1_id}/verification-challenge",
+                json={"confirm_token": ret1_token},
+            ).json()
+            client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "ret-1-otp",
+                    "sender": "@RepeatVip",
+                    "text": ret1_ch["code"],
+                    "authorType": "viewer",
+                    "timestamp": 1791569221000,
+                },
+            )
             c_res = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": ret1_id,
                     "confirm_token": ret1_token,
-                    "verify_handle": "@RepeatVip",
+                    "challenge_secret": ret1_ch["challenge_secret"],
                     "phone": "0912345678",
                     "shipping_address": "88 Dong Khoi, Q1, HCM",
                 },
@@ -1448,13 +1513,27 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertIn("88 Dong Khoi, Q1, HCM (Phone: 0912345678)", ret2["auto_order"]["shipping_address"])
             self.assertIn("***678", ret2["answer_draft"]["answer"])
 
-            # Returning customer CAN change shipping address on the new order when supplying previous_phone
+            # Returning customer CAN change shipping address on the new order when verified via live chat OTP + previous_phone
+            ret2_ch = client.post(
+                f"/api/orders/{ret2_id}/verification-challenge",
+                json={"confirm_token": ret2_token},
+            ).json()
+            client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "ret-2-otp",
+                    "sender": "@RepeatVip",
+                    "text": ret2_ch["code"],
+                    "authorType": "viewer",
+                    "timestamp": 1791569226000,
+                },
+            )
             chg_res = client.post(
                 "/api/orders/confirm",
                 json={
                     "order_id": ret2_id,
                     "confirm_token": ret2_token,
-                    "verify_handle": "@RepeatVip",
+                    "challenge_secret": ret2_ch["challenge_secret"],
                     "previous_phone": "0912345678",
                     "allow_address_change": True,
                     "save_as_default": False,
@@ -1593,6 +1672,200 @@ class LivestreamEndToEndTests(unittest.TestCase):
             self.assertEqual(print_page.status_code, 200)
             self.assertIn("BÁO CÁO TỔNG KẾT PHIÊN LIVESTREAM", print_page.text)
             self.assertIn("@media print", print_page.text)
+
+    def test_operator_tunnel_guard_and_auto_language_confirm(self) -> None:
+        facade = build_repository_backed_facade()
+        ctx = TenantContext.system_context("default-store")
+        run_coroutine_sync(seed_demo_store_data(facade, ctx, session_id="youtube-live"))
+        app = create_app(db_facade=facade)
+        app.state.runtime.operator_api_key = "demo-secret-key"
+
+        with InProcessAppClient(app) as client:
+            # 1. External tunnel request to operator routes is BLOCKED (403) without X-Operator-Key
+            blocked_orders = client.get(
+                "/api/store/orders",
+                headers={"X-Forwarded-For": "203.0.113.42"},
+            )
+            self.assertEqual(blocked_orders.status_code, 403)
+            self.assertEqual(blocked_orders.json()["detail"]["code"], "operator_auth_required")
+
+            blocked_dash = client.get(
+                "/dashboard",
+                headers={"CF-Connecting-IP": "198.51.100.10"},
+            )
+            self.assertEqual(blocked_dash.status_code, 403)
+
+            # 2. Valid X-Operator-Key allows external operator access
+            allowed_orders = client.get(
+                "/api/store/orders",
+                headers={"X-Forwarded-For": "203.0.113.42", "X-Operator-Key": "demo-secret-key"},
+            )
+            self.assertEqual(allowed_orders.status_code, 200)
+
+            # 3. Public customer endpoints remain accessible through external tunnel
+            pub_cfg = client.get(
+                "/api/orders/public-config",
+                headers={"CF-Connecting-IP": "198.51.100.10"},
+            )
+            self.assertEqual(pub_cfg.status_code, 200)
+
+            # 4. Auto-detected language ('vi' vs 'en') propagates to public order summary & confirm URL
+            vi_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "lang-vi-1",
+                    "sender": "@KhachViet",
+                    "text": "mua 2 đèn bàn",
+                    "authorType": "viewer",
+                    "timestamp": 1791569300000,
+                },
+            ).json()
+            en_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "lang-en-1",
+                    "sender": "@EngBuyer",
+                    "text": "buy 2 ceramic mug",
+                    "authorType": "viewer",
+                    "timestamp": 1791569301000,
+                },
+            ).json()
+
+            vi_oid = vi_res["auto_order"]["order_id"]
+            en_oid = en_res["auto_order"]["order_id"]
+            vi_tok = app.state.runtime.generate_confirm_token(vi_oid)
+            en_tok = app.state.runtime.generate_confirm_token(en_oid)
+
+            vi_pub = client.get(f"/api/orders/{vi_oid}/public?token={vi_tok}").json()["order"]
+            en_pub = client.get(f"/api/orders/{en_oid}/public?token={en_tok}").json()["order"]
+            self.assertEqual(vi_pub["language"], "vi")
+            self.assertIn("&lang=vi", vi_pub["confirm_url"])
+            self.assertEqual(en_pub["language"], "en")
+            self.assertIn("&lang=en", en_pub["confirm_url"])
+
+            # 5. Returning buyer in a NEW livestream session asks to change info -> gets standalone /profile (never edits old stream's order!)
+            old_ord_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "prof-stream1-ord",
+                    "sender": "@ProfileVip",
+                    "text": "mua 1 đèn bàn",
+                    "authorType": "viewer",
+                    "timestamp": 1791569302000,
+                },
+            ).json()
+            old_ord_id = old_ord_res["auto_order"]["order_id"]
+            self.assertEqual(old_ord_res["auto_order"]["status"], "pending")
+
+            # Public chat phone/address is NOT accepted directly; bot redirects to private /confirm link
+            pub_pii_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "prof-stream1-pub-pii",
+                    "sender": "@ProfileVip",
+                    "text": "0911222333 11 Old Street, Q1, HCM",
+                    "authorType": "viewer",
+                    "timestamp": 1791569302500,
+                },
+            ).json()
+            self.assertEqual(pub_pii_res["auto_order"]["status"], "pending")
+            self.assertIn("/confirm/", pub_pii_res["answer_draft"]["answer"])
+
+            # Confirm stream 1 order properly via private /confirm + Live Chat OTP
+            old_tok = app.state.runtime.generate_confirm_token(old_ord_id)
+            old_ch = client.post(
+                f"/api/orders/{old_ord_id}/verification-challenge",
+                json={"confirm_token": old_tok},
+            ).json()
+            client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "prof-stream1-otp",
+                    "sender": "@ProfileVip",
+                    "text": old_ch["code"],
+                    "authorType": "viewer",
+                    "timestamp": 1791569303000,
+                },
+            )
+            old_confirm = client.post(
+                "/api/orders/confirm",
+                json={
+                    "order_id": old_ord_id,
+                    "confirm_token": old_tok,
+                    "challenge_secret": old_ch["challenge_secret"],
+                    "phone": "0911222333",
+                    "shipping_address": "11 Old Street, Q1, HCM",
+                },
+            )
+            self.assertEqual(old_confirm.status_code, 200)
+
+            # 6. Cancelled order cannot be reopened (409 order_already_cancelled)
+            cancel_test_res = client.post(f"/api/store/orders/{vi_oid}/status", json={"status": "cancelled"})
+            self.assertEqual(cancel_test_res.status_code, 200)
+            reopen_res = client.post(f"/api/store/orders/{vi_oid}/status", json={"status": "confirmed"})
+            self.assertEqual(reopen_res.status_code, 409)
+            self.assertEqual(reopen_res.json()["detail"]["code"], "order_already_cancelled")
+
+            # Switch to a brand new livestream session
+            app.state.runtime.session_id = "youtube-live-session-2"
+
+            ask_new_stream = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "prof-stream2-ask",
+                    "sender": "@ProfileVip",
+                    "text": "mình muốn đổi địa chỉ giao hàng",
+                    "authorType": "viewer",
+                    "timestamp": 1791569305000,
+                },
+            ).json()
+            self.assertIn("/profile?handle=", ask_new_stream["answer_draft"]["answer"])
+            self.assertNotIn(old_ord_id, ask_new_stream["answer_draft"]["answer"])
+
+            # Verify profile via Live Chat OTP + previous_phone and update default shipping
+            prof_tok = app.state.runtime.generate_profile_token("@ProfileVip")
+            prof_ch = client.post(
+                "/api/profile/verification-challenge",
+                json={"handle": "@ProfileVip", "profile_token": prof_tok},
+            ).json()
+            client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "prof-stream2-otp",
+                    "sender": "@ProfileVip",
+                    "text": prof_ch["code"],
+                    "authorType": "viewer",
+                    "timestamp": 1791569306000,
+                },
+            )
+            upd_res = client.post(
+                "/api/profile/update",
+                json={
+                    "handle": "@ProfileVip",
+                    "profile_token": prof_tok,
+                    "challenge_secret": prof_ch["challenge_secret"],
+                    "previous_phone": "0911222333",
+                    "phone": "0988777666",
+                    "shipping_address": "99 New Street, Q3, HCM",
+                },
+            )
+            self.assertEqual(upd_res.status_code, 200)
+
+            # New order in stream 2 auto-confirms with the NEW address while stream 1 order keeps the OLD address
+            new_ord_res = client.post(
+                "/api/plugin/comments",
+                json={
+                    "id": "prof-stream2-ord",
+                    "sender": "@ProfileVip",
+                    "text": "chốt 1 cốc sứ",
+                    "authorType": "viewer",
+                    "timestamp": 1791569307000,
+                },
+            ).json()
+            self.assertEqual(new_ord_res["auto_order"]["status"], "confirmed")
+            self.assertIn("99 New Street, Q3, HCM (Phone: 0988777666)", new_ord_res["auto_order"]["shipping_address"])
+            all_orders = {o["order_id"]: o for o in client.get("/api/store/orders").json()["items"]}
+            self.assertIn("11 Old Street, Q1, HCM", all_orders[old_ord_id]["shipping_address"])
 
 
 if __name__ == "__main__":

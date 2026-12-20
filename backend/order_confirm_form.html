@@ -354,6 +354,35 @@
       font-weight: 600;
       margin-top: 8px;
     }
+    .otp-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .otp-code-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      padding: 8px 16px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1.5px dashed #dc2626;
+      color: #991b1b;
+      user-select: all;
+    }
+    .security-card.verified .otp-code-box {
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+    .otp-status {
+      font-size: 13px;
+      color: #991b1b;
+      margin-top: 8px;
+      font-weight: 500;
+    }
     .mode-banner {
       background: var(--warn-bg);
       border: 1px solid var(--warn-border);
@@ -386,8 +415,8 @@
 <body>
   <div class="wrap">
     <div class="card header-card">
-      <h1>Xác Nhận Đơn Hàng Livestream (COD)</h1>
-      <p class="subtitle">
+      <h1 id="pageHeading">Xác Nhận Đơn Hàng Livestream (COD)</h1>
+      <p id="pageSubtitle" class="subtitle">
         Mở đúng đường link xác nhận từ khung chat livestream (có mã bảo mật <code>?token=...</code>) để xác nhận đơn COD.
         Sau khi xác nhận, đơn hàng sẽ được khóa để chống chỉnh sửa trái phép.
       </p>
@@ -397,10 +426,10 @@
 
     <!-- Lookup section: ONLY shown when opening generic /confirm without an order_id + token -->
     <div id="lookupSection" class="card">
-      <label class="field-label" for="lookupOrderInput">
+      <label id="lookupLabel" class="field-label" for="lookupOrderInput">
         Tra cứu đơn hàng của bạn
       </label>
-      <div class="field-hint">
+      <div id="lookupHint" class="field-hint">
         Vui lòng mở đúng link xác nhận có mã bảo mật từ chat livestream, hoặc nhập đầy đủ Mã đơn hàng + Mã bảo mật (token).
       </div>
       <div class="row-lookup" style="margin-bottom: 12px;">
@@ -418,8 +447,8 @@
     <div id="lockedOrderCard" class="card locked-card hidden">
       <div class="locked-header">
         <div>
-          <strong style="font-size: 16px; color: #111827;">🔒 Thông tin đơn hàng (Mã đơn &amp; tên hàng không thể chỉnh sửa)</strong>
-          <div class="locked-note">Tổng tiền và phí ship (Freeship đơn từ $30.00) tự động cập nhật theo số lượng bạn chọn</div>
+          <strong id="lockedOrderTitle" style="font-size: 16px; color: #111827;">🔒 Thông tin đơn hàng (Mã đơn &amp; tên hàng không thể chỉnh sửa)</strong>
+          <div id="lockedOrderNote" class="locked-note">Tổng tiền và phí ship (Freeship đơn từ $30.00) tự động cập nhật theo số lượng bạn chọn</div>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <span id="previewBadge" class="badge">pending</span>
@@ -429,17 +458,17 @@
 
       <div class="readonly-grid">
         <div class="readonly-box">
-          <div class="readonly-box-label">Mã đơn hàng (Cố định)</div>
+          <div id="lockedOrderIdLabel" class="readonly-box-label">Mã đơn hàng (Cố định)</div>
           <div id="lockedOrderId" class="readonly-box-value">—</div>
         </div>
         <div class="readonly-box">
-          <div class="readonly-box-label">Tài khoản đặt hàng (đã ẩn bớt)</div>
+          <div id="lockedHandleLabel" class="readonly-box-label">Tài khoản đặt hàng (đã ẩn bớt)</div>
           <div id="lockedHandle" class="readonly-box-value">—</div>
         </div>
       </div>
 
       <div class="items-readonly">
-        <div class="readonly-box-label">Tên sản phẩm đã chốt (Cố định)</div>
+        <div id="lockedItemsLabel" class="readonly-box-label">Tên sản phẩm đã chốt (Cố định)</div>
         <ul id="lockedItems" class="items-list"></ul>
         <div id="lockedTotal" class="total-line"></div>
       </div>
@@ -471,10 +500,10 @@
     <form id="confirmForm" class="hidden" autocomplete="on">
       <!-- YouTube OAuth card (shown when GOOGLE_OAUTH_CLIENT_ID is configured on backend) -->
       <div id="youtubeOAuthCard" class="card security-card hidden">
-        <label class="field-label">
+        <label id="ytOAuthLabel" class="field-label">
           Xác thực chính chủ kênh YouTube <span class="req">*</span>
         </label>
-        <div class="field-hint">
+        <div id="ytOAuthHint" class="field-hint">
           Đăng nhập đúng tài khoản Google/YouTube đã bình luận đặt hàng trên livestream. Hệ thống đối chiếu trực tiếp kênh YouTube từ máy chủ Google.
         </div>
         <button id="youtubeSignInBtn" type="button" class="btn btn-youtube">
@@ -483,21 +512,29 @@
         <div id="youtubeVerifiedPill" class="verified-pill hidden"></div>
       </div>
 
-      <!-- Handle verification field (shown when OAuth is not configured) -->
-      <div id="verifyHandleCard" class="card">
-        <label class="field-label" for="verifyHandleInput">
-          Xác minh tên kênh YouTube (@handle) đã đặt hàng <span class="req">*</span>
+      <!-- Live Chat OTP ownership verification card (shown when OAuth is not configured) -->
+      <div id="liveChatVerifyCard" class="card security-card">
+        <label id="liveChatVerifyLabel" class="field-label">
+          Xác thực chính chủ qua Live Chat YouTube <span class="req">*</span>
         </label>
-        <div class="field-hint">Nhập đúng @handle hoặc tên kênh YouTube bạn đã dùng để bình luận đặt đơn này</div>
-        <input id="verifyHandleInput" name="verify_handle" type="text" placeholder="@tenkenhyoutube" autocomplete="username" />
+        <div id="liveChatVerifyHint" class="field-hint">
+          Để chống người khác dùng tài khoản/Gmail khác đặt mạo danh, hãy copy và bình luận mã bên dưới vào khung <strong>Live Chat YouTube</strong> bằng đúng tài khoản đã đặt hàng.
+        </div>
+        <div class="otp-row">
+          <div id="otpCodeBox" class="otp-code-box">Đang tạo mã...</div>
+          <button id="copyOtpBtn" type="button" class="btn btn-secondary">📋 Sao chép mã</button>
+          <button id="refreshOtpBtn" type="button" class="clear-link">↻ Tạo mã mới</button>
+        </div>
+        <div id="otpPendingStatus" class="otp-status">⏳ Đang chờ bạn bình luận mã trên trong Live Chat YouTube...</div>
+        <div id="otpVerifiedPill" class="verified-pill hidden"></div>
       </div>
 
       <!-- Previous phone verification (ONLY required in address-change mode when OAuth is not configured) -->
       <div id="previousPhoneCard" class="card security-card hidden">
-        <label class="field-label" for="previousPhoneInput">
+        <label id="previousPhoneLabel" class="field-label" for="previousPhoneInput">
           Xác minh SĐT cũ đã dùng để xác nhận đơn <span class="req">*</span>
         </label>
-        <div class="field-hint">
+        <div id="previousPhoneHint" class="field-hint">
           Nhập chính xác số điện thoại bạn đã đăng ký ở lần xác nhận trước để chứng minh chính chủ (không hiển thị công khai).
         </div>
         <input id="previousPhoneInput" name="previous_phone" type="tel" placeholder="Nhập SĐT cũ của đơn này" autocomplete="off" />
@@ -512,30 +549,30 @@
       </div>
 
       <div class="card">
-        <label class="field-label" for="phoneInput">
+        <label id="phoneFieldLabel" class="field-label" for="phoneInput">
           2. Số điện thoại nhận hàng <span class="req">*</span>
         </label>
-        <div class="field-hint">Shipper sẽ liên hệ số này khi giao hàng COD</div>
+        <div id="phoneFieldHint" class="field-hint">Shipper sẽ liên hệ số này khi giao hàng COD</div>
         <input id="phoneInput" name="phone" type="tel" required placeholder="0912345678" autocomplete="tel" />
       </div>
 
       <div class="card">
-        <label class="field-label" for="addressInput">
+        <label id="addressFieldLabel" class="field-label" for="addressInput">
           3. Địa chỉ giao hàng chi tiết <span class="req">*</span>
         </label>
-        <div class="field-hint">Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố</div>
+        <div id="addressFieldHint" class="field-hint">Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố</div>
         <textarea id="addressInput" name="shipping_address" autocomplete="street-address" required placeholder="123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh"></textarea>
       </div>
 
       <div class="card">
-        <label class="field-label" for="nameInput">
+        <label id="nameFieldLabel" class="field-label" for="nameInput">
           4. Họ và tên người nhận (không bắt buộc)
         </label>
         <input id="nameInput" name="customer_name" type="text" placeholder="Nguyễn Văn A" autocomplete="name" />
       </div>
 
       <div class="card">
-        <label class="field-label" for="noteInput">
+        <label id="noteFieldLabel" class="field-label" for="noteInput">
           5. Ghi chú giao hàng (không bắt buộc)
         </label>
         <input id="noteInput" name="note" type="text" placeholder="Ví dụ: Giao giờ hành chính, gọi trước khi giao" />
@@ -552,7 +589,7 @@
 
     <div id="successCard" class="card locked-card confirmed hidden">
       <h2 id="successTitle" style="margin: 0 0 8px; color: #065f46; font-size: 20px;">🔒 Đơn hàng đã được xác nhận &amp; khóa thành công!</h2>
-      <p style="margin: 0 0 12px; font-size: 14px; color: #047857;">
+      <p id="successDesc" style="margin: 0 0 12px; font-size: 14px; color: #047857;">
         Thông tin đơn hàng đã được lưu và khóa lại để ngăn người khác truy cập hoặc sửa đổi. Shop sẽ giao hàng COD đúng theo thông tin bên dưới.
       </p>
       <div id="successDetails" style="font-size: 14px; color: #1f2937;"></div>
@@ -568,6 +605,7 @@
       const lookupBtn = document.getElementById('lookupBtn');
 
       const lockedOrderCard = document.getElementById('lockedOrderCard');
+      const lockedOrderNote = document.getElementById('lockedOrderNote');
       const previewBadge = document.getElementById('previewBadge');
       const changeOrderBtn = document.getElementById('changeOrderBtn');
       const lockedOrderIdEl = document.getElementById('lockedOrderId');
@@ -587,14 +625,22 @@
       const youtubeOAuthCard = document.getElementById('youtubeOAuthCard');
       const youtubeSignInBtn = document.getElementById('youtubeSignInBtn');
       const youtubeVerifiedPill = document.getElementById('youtubeVerifiedPill');
-      const verifyHandleCard = document.getElementById('verifyHandleCard');
-      const verifyHandleInput = document.getElementById('verifyHandleInput');
+      const liveChatVerifyCard = document.getElementById('liveChatVerifyCard');
+      const otpCodeBox = document.getElementById('otpCodeBox');
+      const copyOtpBtn = document.getElementById('copyOtpBtn');
+      const refreshOtpBtn = document.getElementById('refreshOtpBtn');
+      const otpPendingStatus = document.getElementById('otpPendingStatus');
+      const otpVerifiedPill = document.getElementById('otpVerifiedPill');
       const previousPhoneCard = document.getElementById('previousPhoneCard');
       const previousPhoneInput = document.getElementById('previousPhoneInput');
       const quantityCard = document.getElementById('quantityCard');
       const quantityCardLabel = document.getElementById('quantityCardLabel');
       const quantityCardHint = document.getElementById('quantityCardHint');
       const quantityControlsEl = document.getElementById('quantityControls');
+      const phoneFieldLabel = document.getElementById('phoneFieldLabel');
+      const addressFieldLabel = document.getElementById('addressFieldLabel');
+      const nameFieldLabel = document.getElementById('nameFieldLabel');
+      const noteFieldLabel = document.getElementById('noteFieldLabel');
       const nameInput = document.getElementById('nameInput');
       const phoneInput = document.getElementById('phoneInput');
       const addressInput = document.getElementById('addressInput');
@@ -618,7 +664,243 @@
       let youtubeAccessToken = '';
       let youtubeTokenClient = null;
 
+      let challengeCode = '';
+      let challengeSecret = '';
+      let challengeVerified = false;
+      let challengePollTimer = null;
+
       const STORAGE_KEY = 'ls_confirm_buyer_profile_v1';
+      const OTP_SESSION_KEY = 'ls_confirm_otp_v1';
+
+      const I18N = {
+        vi: {
+          pageTitle: 'Xác Nhận Đơn Hàng Livestream (COD)',
+          pageSubtitleHtml:
+            'Mở đúng đường link xác nhận từ khung chat livestream (có mã bảo mật <code>?token=...</code>) để xác nhận đơn COD. Sau khi xác nhận, đơn hàng sẽ được khóa để chống chỉnh sửa trái phép.',
+          lookupLabel: 'Tra cứu đơn hàng của bạn',
+          lookupHint: 'Vui lòng mở đúng link xác nhận có mã bảo mật từ chat livestream, hoặc nhập đầy đủ Mã đơn hàng + Mã bảo mật (token).',
+          lookupOrderPlaceholder: 'Mã đơn hàng (VD: ORD-LIVE-0010)',
+          lookupTokenPlaceholder: 'Mã bảo mật (token trong link xác nhận)',
+          lookupBtn: 'Kiểm tra đơn',
+          lockedOrderTitle: '🔒 Thông tin đơn hàng (Mã đơn & tên hàng không thể chỉnh sửa)',
+          lockedOrderNoteUnlocked: 'Tổng tiền và phí ship (Freeship đơn từ $30.00) tự động cập nhật theo số lượng bạn chọn',
+          lockedOrderNoteLocked: 'Số lượng sản phẩm đã được chốt theo bình luận livestream (Freeship đơn từ $30.00)',
+          changeOrderBtn: 'Đổi đơn',
+          lockedOrderIdLabel: 'Mã đơn hàng (Cố định)',
+          lockedHandleLabel: 'Tài khoản đặt hàng (đã ẩn bớt)',
+          lockedItemsLabel: 'Tên sản phẩm đã chốt (Cố định)',
+          qtyShort: 'SL',
+          freeshipLabel: 'Freeship 🎉',
+          shipFeePrefix: 'Phí ship: $',
+          codTotalPrefix: 'Tổng thanh toán COD (',
+          shippingInfoPrefix: 'Thông tin giao hàng: ',
+          shippingPending: 'Đang chờ khách hàng xác nhận',
+          cancelledTitle: (oid) => '⛔ Đơn hàng #' + oid + ' đã bị hủy',
+          cancelledDesc: 'Đơn hàng này đã bị hủy và khóa lại nên không thể xác nhận.',
+          lockedTitle: (oid) => '🔒 Đơn hàng #' + oid + ' đã được xác nhận & khóa',
+          lockedDescCanChange: 'Đơn hàng đã xác nhận COD và đã khóa để bảo mật. Nếu bạn là chính chủ muốn đổi địa chỉ giao hàng trước khi shop đóng gói, bấm nút bên dưới.',
+          lockedDescFinal: 'Đơn hàng đang ở trạng thái xử lý/vận chuyển nên không thể chỉnh sửa từ đường link này.',
+          openChangeAddressBtn: '✏️ Yêu cầu đổi địa chỉ / SĐT giao hàng',
+          addressChangeBannerHtml:
+            '<strong>✏️ Chế độ đổi địa chỉ giao hàng:</strong> Để chống người lạ sửa đơn (kể cả khi mở tab ẩn danh), bạn cần xác thực chính chủ trước khi cập nhật địa chỉ mới.',
+          ytOAuthLabelHtml: 'Xác thực chính chủ kênh YouTube <span class="req">*</span>',
+          ytOAuthHint: 'Đăng nhập đúng tài khoản Google/YouTube đã bình luận đặt hàng trên livestream. Hệ thống đối chiếu trực tiếp kênh YouTube từ máy chủ Google.',
+          ytSignInBtn: '▶ Đăng nhập & xác thực kênh YouTube',
+          ytVerifiedPill: '✓ Đã đăng nhập tài khoản YouTube (sẽ đối chiếu khi gửi)',
+          ytErrFailed: 'Xác thực tài khoản YouTube không thành công. Vui lòng thử lại.',
+          ytErrLoading: 'Đang tải thư viện xác thực Google/YouTube, vui lòng thử lại sau giây lát.',
+          ytErrRequired: 'Vui lòng bấm "Đăng nhập & xác thực kênh YouTube" trước khi gửi.',
+          otpLabelHtml: 'Xác thực chính chủ qua Live Chat YouTube <span class="req">*</span>',
+          otpHintHtml:
+            'Để chống người khác dùng tài khoản/Gmail khác đặt mạo danh, hãy copy và bình luận mã bên dưới vào khung <strong>Live Chat YouTube</strong> bằng đúng tài khoản đã đặt hàng.',
+          otpGenerating: 'Đang tạo mã...',
+          otpCopyBtn: '📋 Sao chép mã',
+          otpCopiedBtn: '✓ Đã sao chép!',
+          otpRefreshBtn: '↻ Tạo mã mới',
+          otpPendingWithCode: (code) => '⏳ Đang chờ bạn bình luận mã ' + code + ' trong Live Chat YouTube bằng đúng tài khoản đã đặt hàng...',
+          otpPendingWait: '⏳ Đang tạo mã xác thực...',
+          otpVerifiedPill: '✓ Đã xác thực chính chủ kênh YouTube qua Live Chat!',
+          otpCopyFallback: (code) => 'Mã xác thực của bạn là: ' + code,
+          otpErrCreate: 'Không thể tạo mã xác thực Live Chat. Vui lòng thử lại.',
+          otpErrConnect: 'Không thể kết nối máy chủ để tạo mã xác thực Live Chat.',
+          otpErrRequired: (code) => 'Vui lòng bình luận mã xác thực ' + (code || '') + ' trong Live Chat YouTube bằng đúng tài khoản đã đặt hàng trước khi gửi.',
+          prevPhoneLabelHtml: 'Xác minh SĐT cũ đã dùng để xác nhận đơn <span class="req">*</span>',
+          prevPhoneHint: 'Nhập chính xác số điện thoại bạn đã đăng ký ở lần xác nhận trước để chứng minh chính chủ (không hiển thị công khai).',
+          prevPhonePlaceholder: 'Nhập SĐT cũ của đơn này',
+          qtyCardLabel: '1. Chọn số lượng muốn mua',
+          qtyCardHint: 'Bạn có thể tăng/giảm số lượng theo tồn kho thực tế (Freeship cho đơn từ $30.00)',
+          qtyMeta: (price, max) => 'Đơn giá: $' + Number(price).toFixed(2) + ' • Tối đa: ' + max + ' sản phẩm',
+          phoneLabel: (n) => n + '. Số điện thoại nhận hàng <span class="req">*</span>',
+          phoneHint: 'Shipper sẽ liên hệ số này khi giao hàng COD',
+          phonePlaceholder: '0912345678',
+          addressLabel: (n) => n + '. Địa chỉ giao hàng chi tiết <span class="req">*</span>',
+          addressHint: 'Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố',
+          addressPlaceholder: '123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh',
+          nameLabel: (n) => n + '. Họ và tên người nhận (không bắt buộc)',
+          namePlaceholder: 'Nguyễn Văn A',
+          noteLabel: (n) => n + '. Ghi chú giao hàng (không bắt buộc)',
+          notePlaceholder: 'Ví dụ: Giao giờ hành chính, gọi trước khi giao',
+          submitConfirm: 'Xác nhận & khóa đơn hàng COD',
+          submitConfirmBusy: 'Đang xác nhận & khóa đơn...',
+          submitAddrChange: 'Cập nhật địa chỉ giao hàng mới',
+          submitAddrChangeBusy: 'Đang cập nhật địa chỉ...',
+          cancelAddrBtn: 'Quay lại',
+          resetBtn: 'Xóa thông tin đã nhập',
+          successTitleConfirm: '🔒 Đơn hàng đã được xác nhận & khóa thành công!',
+          successTitleAddrChange: '✅ Đã cập nhật địa chỉ giao hàng mới thành công!',
+          successDesc: 'Thông tin đơn hàng đã được lưu và khóa lại để ngăn người khác truy cập hoặc sửa đổi. Shop sẽ giao hàng COD đúng theo thông tin bên dưới.',
+          successOrderLine: (oid) => 'Mã đơn: #' + oid + ' (ĐÃ KHÓA)',
+          successRecipientLine: (name, handle) => 'Người nhận: ' + name + ' (' + handle + ')',
+          successItemsLine: (items) => 'Sản phẩm & số lượng: ' + items,
+          successTotalLine: (total) => 'Tổng tiền COD: $' + Number(total).toFixed(2),
+          successShipLine: (addr) => 'Giao đến: ' + addr,
+          errMissingToken: 'Link xác nhận thiếu mã bảo mật (?token=...). Vui lòng mở đúng link từ chat livestream.',
+          errLookupMissing: 'Vui lòng mở đúng link xác nhận có mã bảo mật (?token=...) hoặc nhập đủ Mã đơn hàng và Mã bảo mật.',
+          errLookupNotFound: 'Không tìm thấy đơn hàng hoặc mã bảo mật không hợp lệ.',
+          errLookupConnect: 'Không thể kết nối tới máy chủ để kiểm tra đơn hàng.',
+          errSubmitMissing: 'Thiếu mã đơn hàng hoặc mã bảo mật. Vui lòng mở lại đúng link xác nhận.',
+          errSubmitFailed: 'Không thể xác nhận đơn hàng. Vui lòng kiểm tra lại thông tin.',
+          errSubmitConnect: 'Lỗi kết nối máy chủ. Vui lòng thử lại.'
+        },
+        en: {
+          pageTitle: 'Livestream Order Confirmation (COD)',
+          pageSubtitleHtml:
+            'Open the exact confirmation link from the livestream chat (with security code <code>?token=...</code>) to confirm your COD order. Once confirmed, your order is locked against unauthorized edits.',
+          lookupLabel: 'Look up your order',
+          lookupHint: 'Please open the exact confirmation link from livestream chat, or enter both Order ID and security token.',
+          lookupOrderPlaceholder: 'Order ID (e.g. ORD-LIVE-0010)',
+          lookupTokenPlaceholder: 'Security token from your confirmation link',
+          lookupBtn: 'Check Order',
+          lockedOrderTitle: '🔒 Order Details (Order ID & items are locked)',
+          lockedOrderNoteUnlocked: 'Total and shipping (Free shipping on orders from $30.00) update automatically as you adjust quantity',
+          lockedOrderNoteLocked: 'Item quantities were locked from your livestream comment (Free shipping on orders from $30.00)',
+          changeOrderBtn: 'Switch Order',
+          lockedOrderIdLabel: 'Order ID (Fixed)',
+          lockedHandleLabel: 'Buyer Account (Masked)',
+          lockedItemsLabel: 'Reserved Items (Fixed)',
+          qtyShort: 'Qty',
+          freeshipLabel: 'Free Shipping 🎉',
+          shipFeePrefix: 'Shipping: $',
+          codTotalPrefix: 'COD Total (',
+          shippingInfoPrefix: 'Shipping info: ',
+          shippingPending: 'Waiting for customer confirmation',
+          cancelledTitle: (oid) => '⛔ Order #' + oid + ' has been cancelled',
+          cancelledDesc: 'This order was cancelled and locked, so it can no longer be confirmed.',
+          lockedTitle: (oid) => '🔒 Order #' + oid + ' is confirmed & locked',
+          lockedDescCanChange: 'This COD order is confirmed and locked for security. If you are the owner and need to change your delivery address before packing, click below.',
+          lockedDescFinal: 'This order is already in fulfillment/shipping and can no longer be edited via this link.',
+          openChangeAddressBtn: '✏️ Request Shipping Address / Phone Change',
+          addressChangeBannerHtml:
+            '<strong>✏️ Address Change Mode:</strong> To prevent strangers from tampering with your order, please verify channel ownership before updating your delivery address.',
+          ytOAuthLabelHtml: 'Verify YouTube Channel Ownership <span class="req">*</span>',
+          ytOAuthHint: 'Sign in with the exact Google/YouTube account that commented to place this order. Ownership is verified directly with Google servers.',
+          ytSignInBtn: '▶ Sign in & verify YouTube channel',
+          ytVerifiedPill: '✓ Signed in to YouTube (will verify on submit)',
+          ytErrFailed: 'YouTube verification failed. Please try again.',
+          ytErrLoading: 'Loading Google/YouTube verification library, please try again in a moment.',
+          ytErrRequired: 'Please click "Sign in & verify YouTube channel" before submitting.',
+          otpLabelHtml: 'Verify Ownership via YouTube Live Chat <span class="req">*</span>',
+          otpHintHtml:
+            'To prevent someone using another Google account from hijacking your order, copy and comment the code below in <strong>YouTube Live Chat</strong> using the exact account that placed this order.',
+          otpGenerating: 'Generating code...',
+          otpCopyBtn: '📋 Copy Code',
+          otpCopiedBtn: '✓ Copied!',
+          otpRefreshBtn: '↻ New Code',
+          otpPendingWithCode: (code) => '⏳ Waiting for you to comment ' + code + ' in YouTube Live Chat from the account that ordered...',
+          otpPendingWait: '⏳ Generating verification code...',
+          otpVerifiedPill: '✓ Verified YouTube channel ownership via Live Chat!',
+          otpCopyFallback: (code) => 'Your verification code is: ' + code,
+          otpErrCreate: 'Could not generate Live Chat verification code. Please try again.',
+          otpErrConnect: 'Could not connect to server to create verification code.',
+          otpErrRequired: (code) => 'Please comment verification code ' + (code || '') + ' in YouTube Live Chat from the exact account that placed this order before submitting.',
+          prevPhoneLabelHtml: 'Verify Previous Phone Number <span class="req">*</span>',
+          prevPhoneHint: 'Enter the exact phone number registered when this order was previously confirmed (not displayed publicly).',
+          prevPhonePlaceholder: 'Enter previous phone number',
+          qtyCardLabel: '1. Choose quantity',
+          qtyCardHint: 'Adjust quantity within available stock (Free shipping on orders from $30.00)',
+          qtyMeta: (price, max) => 'Unit price: $' + Number(price).toFixed(2) + ' • Max: ' + max + ' units',
+          phoneLabel: (n) => n + '. Delivery phone number <span class="req">*</span>',
+          phoneHint: 'The courier will contact this number for COD delivery',
+          phonePlaceholder: '+1 555-019-2834 or 0912345678',
+          addressLabel: (n) => n + '. Full shipping address <span class="req">*</span>',
+          addressHint: 'Street number, street name, apartment/ward, city, state/province',
+          addressPlaceholder: '123 Main Street, Apt 4B, New York, NY',
+          nameLabel: (n) => n + '. Recipient full name (optional)',
+          namePlaceholder: 'Alex Rivera',
+          noteLabel: (n) => n + '. Delivery note (optional)',
+          notePlaceholder: 'e.g., Deliver during business hours, call upon arrival',
+          submitConfirm: 'Confirm & Lock COD Order',
+          submitConfirmBusy: 'Confirming & locking order...',
+          submitAddrChange: 'Update Shipping Address',
+          submitAddrChangeBusy: 'Updating address...',
+          cancelAddrBtn: 'Back',
+          resetBtn: 'Clear entered info',
+          successTitleConfirm: '🔒 Order Confirmed & Locked Successfully!',
+          successTitleAddrChange: '✅ Shipping Address Updated Successfully!',
+          successDesc: 'Your order details have been saved and locked against unauthorized access or edits. The shop will ship COD to the address below.',
+          successOrderLine: (oid) => 'Order ID: #' + oid + ' (LOCKED)',
+          successRecipientLine: (name, handle) => 'Recipient: ' + name + ' (' + handle + ')',
+          successItemsLine: (items) => 'Items & Qty: ' + items,
+          successTotalLine: (total) => 'COD Total: $' + Number(total).toFixed(2),
+          successShipLine: (addr) => 'Ship to: ' + addr,
+          errMissingToken: 'Confirmation link is missing security code (?token=...). Please open the exact link from livestream chat.',
+          errLookupMissing: 'Please open the exact confirmation link with ?token=... or enter both Order ID and security token.',
+          errLookupNotFound: 'Order not found or invalid security token.',
+          errLookupConnect: 'Could not connect to server to check order.',
+          errSubmitMissing: 'Missing Order ID or security token. Please reopen your confirmation link.',
+          errSubmitFailed: 'Could not confirm order. Please check your details.',
+          errSubmitConnect: 'Server connection error. Please try again.'
+        }
+      };
+
+      let currentLang = 'vi';
+      let isQuantityCardVisible = true;
+      function t() {
+        return I18N[currentLang] || I18N.vi;
+      }
+
+      function applyLanguage(lang) {
+        currentLang = lang === 'en' ? 'en' : 'vi';
+        const d = t();
+        document.documentElement.lang = currentLang;
+        document.title = d.pageTitle;
+        document.getElementById('pageHeading').textContent = d.pageTitle;
+        document.getElementById('pageSubtitle').innerHTML = d.pageSubtitleHtml;
+        document.getElementById('lookupLabel').textContent = d.lookupLabel;
+        document.getElementById('lookupHint').textContent = d.lookupHint;
+        lookupOrderInput.placeholder = d.lookupOrderPlaceholder;
+        lookupTokenInput.placeholder = d.lookupTokenPlaceholder;
+        lookupBtn.textContent = d.lookupBtn;
+        document.getElementById('lockedOrderTitle').textContent = d.lockedOrderTitle;
+        changeOrderBtn.textContent = d.changeOrderBtn;
+        document.getElementById('lockedOrderIdLabel').textContent = d.lockedOrderIdLabel;
+        document.getElementById('lockedHandleLabel').textContent = d.lockedHandleLabel;
+        document.getElementById('lockedItemsLabel').textContent = d.lockedItemsLabel;
+        openChangeAddressBtn.textContent = d.openChangeAddressBtn;
+        addressChangeBanner.innerHTML = d.addressChangeBannerHtml;
+        document.getElementById('ytOAuthLabel').innerHTML = d.ytOAuthLabelHtml;
+        document.getElementById('ytOAuthHint').textContent = d.ytOAuthHint;
+        youtubeSignInBtn.textContent = d.ytSignInBtn;
+        document.getElementById('liveChatVerifyLabel').innerHTML = d.otpLabelHtml;
+        document.getElementById('liveChatVerifyHint').innerHTML = d.otpHintHtml;
+        copyOtpBtn.textContent = d.otpCopyBtn;
+        refreshOtpBtn.textContent = d.otpRefreshBtn;
+        document.getElementById('previousPhoneLabel').innerHTML = d.prevPhoneLabelHtml;
+        document.getElementById('previousPhoneHint').textContent = d.prevPhoneHint;
+        previousPhoneInput.placeholder = d.prevPhonePlaceholder;
+        document.getElementById('phoneFieldHint').textContent = d.phoneHint;
+        phoneInput.placeholder = d.phonePlaceholder;
+        document.getElementById('addressFieldHint').textContent = d.addressHint;
+        addressInput.placeholder = d.addressPlaceholder;
+        nameInput.placeholder = d.namePlaceholder;
+        noteInput.placeholder = d.notePlaceholder;
+        cancelChangeAddressBtn.textContent = d.cancelAddrBtn;
+        resetBtn.textContent = d.resetBtn;
+        document.getElementById('successDesc').textContent = d.successDesc;
+        submitBtn.textContent = isAddressChangeMode ? d.submitAddrChange : d.submitConfirm;
+        updateFieldNumbers(isQuantityCardVisible);
+        renderOtpUI();
+      }
 
       function loadSavedBuyerProfile() {
         try {
@@ -654,23 +936,200 @@
         alertBox.textContent = '';
       }
 
+      function updateFieldNumbers(showQuantityCard) {
+        isQuantityCardVisible = Boolean(showQuantityCard);
+        const offset = isQuantityCardVisible ? 1 : 0;
+        const d = t();
+        phoneFieldLabel.innerHTML = d.phoneLabel(1 + offset);
+        addressFieldLabel.innerHTML = d.addressLabel(2 + offset);
+        nameFieldLabel.textContent = d.nameLabel(3 + offset);
+        noteFieldLabel.textContent = d.noteLabel(4 + offset);
+      }
+
+      function stopChallengePolling() {
+        if (challengePollTimer) {
+          clearInterval(challengePollTimer);
+          challengePollTimer = null;
+        }
+      }
+
+      function clearSavedOtpSession() {
+        try {
+          window.sessionStorage?.removeItem(OTP_SESSION_KEY);
+        } catch (_) {}
+      }
+
+      function renderOtpUI() {
+        const d = t();
+        if (challengeVerified) {
+          liveChatVerifyCard.classList.add('verified');
+          otpCodeBox.textContent = challengeCode || '—';
+          otpPendingStatus.classList.add('hidden');
+          otpVerifiedPill.textContent = d.otpVerifiedPill;
+          otpVerifiedPill.classList.remove('hidden');
+        } else {
+          liveChatVerifyCard.classList.remove('verified');
+          otpCodeBox.textContent = challengeCode || d.otpGenerating;
+          otpPendingStatus.classList.remove('hidden');
+          otpPendingStatus.textContent = challengeCode
+            ? d.otpPendingWithCode(challengeCode)
+            : d.otpPendingWait;
+          otpVerifiedPill.classList.add('hidden');
+        }
+      }
+
+      async function pollChallengeStatus() {
+        if (
+          requireYoutubeOAuth ||
+          !lockedOrder ||
+          !activeConfirmToken ||
+          !challengeSecret ||
+          challengeVerified
+        ) {
+          return;
+        }
+        try {
+          const qs = new URLSearchParams();
+          qs.set('token', activeConfirmToken);
+          qs.set('challenge_secret', challengeSecret);
+          const res = await fetch(
+            '/api/orders/' + encodeURIComponent(lockedOrder.order_id) + '/verification-status?' + qs.toString()
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!data.valid) {
+            stopChallengePolling();
+            clearSavedOtpSession();
+            challengeCode = '';
+            challengeSecret = '';
+            challengeVerified = false;
+            await ensureLiveChatChallenge(true);
+            return;
+          }
+          if (data.verified) {
+            challengeVerified = true;
+            stopChallengePolling();
+            renderOtpUI();
+            clearAlert();
+          }
+        } catch (_) {}
+      }
+
+      function startChallengePolling() {
+        stopChallengePolling();
+        if (requireYoutubeOAuth || challengeVerified || !challengeSecret) return;
+        challengePollTimer = setInterval(pollChallengeStatus, 2500);
+      }
+
+      async function ensureLiveChatChallenge(forceNew) {
+        if (requireYoutubeOAuth || !lockedOrder || !activeConfirmToken) return;
+        if (!forceNew && challengeSecret && challengeCode) {
+          renderOtpUI();
+          if (!challengeVerified) {
+            await pollChallengeStatus();
+            startChallengePolling();
+          }
+          return;
+        }
+
+        if (!forceNew) {
+          try {
+            const raw = window.sessionStorage?.getItem(OTP_SESSION_KEY);
+            if (raw) {
+              const saved = JSON.parse(raw);
+              if (saved && saved.orderId === lockedOrder.order_id && saved.challengeSecret && saved.code) {
+                challengeCode = saved.code;
+                challengeSecret = saved.challengeSecret;
+                challengeVerified = false;
+                renderOtpUI();
+                await pollChallengeStatus();
+                if (challengeSecret) {
+                  startChallengePolling();
+                  return;
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        stopChallengePolling();
+        challengeCode = '';
+        challengeSecret = '';
+        challengeVerified = false;
+        renderOtpUI();
+
+        try {
+          const res = await fetch(
+            '/api/orders/' + encodeURIComponent(lockedOrder.order_id) + '/verification-challenge',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ confirm_token: activeConfirmToken })
+            }
+          );
+          const data = await res.json();
+          if (!res.ok) {
+            showAlert('error', data?.detail?.message || 'Không thể tạo mã xác thực Live Chat. Vui lòng thử lại.');
+            return;
+          }
+          challengeCode = data.code || '';
+          challengeSecret = data.challenge_secret || '';
+          challengeVerified = Boolean(data.verified);
+          try {
+            window.sessionStorage?.setItem(
+              OTP_SESSION_KEY,
+              JSON.stringify({
+                orderId: lockedOrder.order_id,
+                code: challengeCode,
+                challengeSecret: challengeSecret
+              })
+            );
+          } catch (_) {}
+          renderOtpUI();
+          startChallengePolling();
+        } catch (_) {
+          showAlert('error', 'Không thể kết nối máy chủ để tạo mã xác thực Live Chat.');
+        }
+      }
+
+      copyOtpBtn.addEventListener('click', async () => {
+        if (!challengeCode) return;
+        const d = t();
+        try {
+          await navigator.clipboard.writeText(challengeCode);
+          copyOtpBtn.textContent = d.otpCopiedBtn;
+          setTimeout(() => {
+            copyOtpBtn.textContent = t().otpCopyBtn;
+          }, 1500);
+        } catch (_) {
+          showAlert('success', d.otpCopyFallback(challengeCode));
+        }
+      });
+
+      refreshOtpBtn.addEventListener('click', () => {
+        clearSavedOtpSession();
+        ensureLiveChatChallenge(true);
+      });
+
       function syncSecurityFieldsUI() {
         if (requireYoutubeOAuth) {
+          stopChallengePolling();
           youtubeOAuthCard.classList.remove('hidden');
-          verifyHandleCard.classList.add('hidden');
-          verifyHandleInput.required = false;
+          liveChatVerifyCard.classList.add('hidden');
           previousPhoneCard.classList.add('hidden');
           previousPhoneInput.required = false;
         } else {
           youtubeOAuthCard.classList.add('hidden');
-          verifyHandleCard.classList.remove('hidden');
-          verifyHandleInput.required = true;
+          liveChatVerifyCard.classList.remove('hidden');
           if (isAddressChangeMode) {
             previousPhoneCard.classList.remove('hidden');
             previousPhoneInput.required = true;
           } else {
             previousPhoneCard.classList.add('hidden');
             previousPhoneInput.required = false;
+          }
+          if (lockedOrder && (!lockedOrder.is_locked || isAddressChangeMode)) {
+            ensureLiveChatChallenge(false);
           }
         }
       }
@@ -722,6 +1181,7 @@
 
       function updateLiveTotals() {
         if (!lockedOrder) return;
+        const d = t();
         let subtotal = 0;
         lockedItemsEl.innerHTML = '';
         (lockedOrder.items || []).forEach((it) => {
@@ -731,7 +1191,9 @@
           const li = document.createElement('li');
           li.textContent =
             it.product_name +
-            ' — SL: ' +
+            ' — ' +
+            d.qtyShort +
+            ': ' +
             qty +
             ' ($' +
             lineTotal.toFixed(2) +
@@ -742,11 +1204,11 @@
         const grandTotal = subtotal + shippingFee;
         const shipLabel =
           shippingFee === 0
-            ? 'Freeship 🎉'
-            : 'Phí ship: $' + shippingFee.toFixed(2);
+            ? d.freeshipLabel
+            : d.shipFeePrefix + shippingFee.toFixed(2);
         lockedTotalEl.innerHTML = '';
         const leftSpan = document.createElement('span');
-        leftSpan.textContent = 'Tổng thanh toán COD (' + shipLabel + ')';
+        leftSpan.textContent = d.codTotalPrefix + shipLabel + ')';
         const rightSpan = document.createElement('span');
         rightSpan.style.color = '#512da8';
         rightSpan.textContent = '$' + grandTotal.toFixed(2);
@@ -754,20 +1216,25 @@
       }
 
       function renderQuantityControls(order) {
+        const d = t();
         quantityControlsEl.innerHTML = '';
-        if (order.all_quantities_locked) {
-          quantityCardLabel.textContent = '1. Số lượng đã chốt trên livestream (Đã khóa)';
-          quantityCardHint.textContent =
-            'Bạn đã nhắn rõ số lượng khi đặt hàng trên livechat nên trường số lượng được khóa cố định để khớp với tồn kho đã giữ.';
-        } else {
-          quantityCardLabel.textContent = '1. Chọn số lượng muốn mua';
-          quantityCardHint.textContent =
-            'Bạn có thể tăng/giảm số lượng theo tồn kho thực tế (Freeship cho đơn từ $30.00)';
+        const unlockedItems = (order.items || []).filter((it) => !it.quantity_locked);
+
+        if (order.all_quantities_locked || unlockedItems.length === 0) {
+          quantityCard.classList.add('hidden');
+          updateFieldNumbers(false);
+          lockedOrderNote.textContent = d.lockedOrderNoteLocked;
+          return;
         }
 
-        (order.items || []).forEach((it) => {
+        quantityCard.classList.remove('hidden');
+        updateFieldNumbers(true);
+        lockedOrderNote.textContent = d.lockedOrderNoteUnlocked;
+        quantityCardLabel.textContent = d.qtyCardLabel;
+        quantityCardHint.textContent = d.qtyCardHint;
+
+        unlockedItems.forEach((it) => {
           const pid = it.product_id;
-          const isQtyLocked = Boolean(it.quantity_locked);
           const maxQty = Math.max(1, Number(it.max_quantity || 20));
           const currentQty = Math.min(maxQty, Math.max(1, Number(selectedQuantities[pid] ?? it.quantity ?? 1)));
           selectedQuantities[pid] = currentQty;
@@ -781,21 +1248,8 @@
           nameDiv.textContent = it.product_name;
           const metaDiv = document.createElement('div');
           metaDiv.className = 'qty-prod-meta';
-          metaDiv.textContent = isQtyLocked
-            ? 'Đơn giá: $' + Number(it.unit_price).toFixed(2) + ' • Số lượng cố định theo bình luận livechat'
-            : 'Đơn giá: $' + Number(it.unit_price).toFixed(2) + ' • Tối đa: ' + maxQty + ' sản phẩm';
+          metaDiv.textContent = d.qtyMeta(it.unit_price, maxQty);
           info.append(nameDiv, metaDiv);
-
-          if (isQtyLocked) {
-            const lockedPill = document.createElement('span');
-            lockedPill.className = 'badge';
-            lockedPill.style.background = '#ede9fe';
-            lockedPill.style.color = '#512da8';
-            lockedPill.textContent = '🔒 SL: ' + currentQty + ' (Đã khóa)';
-            row.append(info, lockedPill);
-            quantityControlsEl.appendChild(row);
-            return;
-          }
 
           const stepper = document.createElement('div');
           stepper.className = 'qty-stepper';
@@ -858,18 +1312,19 @@
         successCard.classList.add('hidden');
         addressChangeBanner.classList.remove('hidden');
         quantityCard.classList.add('hidden');
+        updateFieldNumbers(false);
         cancelChangeAddressBtn.classList.remove('hidden');
-        submitBtn.textContent = 'Cập nhật địa chỉ giao hàng mới';
+        submitBtn.textContent = t().submitAddrChange;
         syncSecurityFieldsUI();
         form.classList.remove('hidden');
       }
 
       function exitAddressChangeMode() {
         isAddressChangeMode = false;
+        stopChallengePolling();
         addressChangeBanner.classList.add('hidden');
-        quantityCard.classList.remove('hidden');
         cancelChangeAddressBtn.classList.add('hidden');
-        submitBtn.textContent = 'Xác nhận & khóa đơn hàng COD';
+        submitBtn.textContent = t().submitConfirm;
         syncSecurityFieldsUI();
         if (lockedOrder) renderLockedOrder(lockedOrder, false);
       }
@@ -906,9 +1361,13 @@
               ? 'cancelled'
               : '');
 
+        if (order.language === 'en' || order.language === 'vi') {
+          applyLanguage(order.language);
+        }
+        const d = t();
         updateLiveTotals();
         lockedShippingCurrentEl.textContent =
-          'Thông tin giao hàng: ' + (order.shipping_address || 'Đang chờ khách hàng xác nhận');
+          d.shippingInfoPrefix + (order.shipping_address || d.shippingPending);
 
         if (order.is_locked && !justConfirmed) {
           form.classList.add('hidden');
@@ -918,23 +1377,22 @@
           if (order.status === 'cancelled') {
             alreadyLockedBanner.classList.add('cancelled');
             changeAddressActionWrap.classList.add('hidden');
-            lockedBannerTitle.textContent = '⛔ Đơn hàng #' + order.order_id + ' đã bị hủy';
-            lockedBannerDesc.textContent = 'Đơn hàng này đã bị hủy và khóa lại nên không thể xác nhận.';
+            lockedBannerTitle.textContent = d.cancelledTitle(order.order_id);
+            lockedBannerDesc.textContent = d.cancelledDesc;
           } else {
             alreadyLockedBanner.classList.remove('cancelled');
-            lockedBannerTitle.textContent = '🔒 Đơn hàng #' + order.order_id + ' đã được xác nhận & khóa';
+            lockedBannerTitle.textContent = d.lockedTitle(order.order_id);
             lockedBannerDesc.textContent = order.can_change_address
-              ? 'Đơn hàng đã xác nhận COD và đã khóa để bảo mật. Nếu bạn là chính chủ muốn đổi địa chỉ giao hàng trước khi shop đóng gói, bấm nút bên dưới.'
-              : 'Đơn hàng đang ở trạng thái xử lý/vận chuyển nên không thể chỉnh sửa từ đường link này.';
+              ? d.lockedDescCanChange
+              : d.lockedDescFinal;
             changeAddressActionWrap.classList.toggle('hidden', !order.can_change_address);
           }
         } else if (!justConfirmed) {
           isAddressChangeMode = false;
           alreadyLockedBanner.classList.add('hidden');
           addressChangeBanner.classList.add('hidden');
-          quantityCard.classList.remove('hidden');
           cancelChangeAddressBtn.classList.add('hidden');
-          submitBtn.textContent = 'Xác nhận & khóa đơn hàng COD';
+          submitBtn.textContent = d.submitConfirm;
           renderQuantityControls(order);
           syncSecurityFieldsUI();
           form.classList.remove('hidden');
@@ -946,7 +1404,7 @@
         const token = String(tokenOverride ?? lookupTokenInput.value).trim();
         if (!oid || !token) {
           if (!silent) {
-            showAlert('error', 'Vui lòng mở đúng link xác nhận có mã bảo mật (?token=...) hoặc nhập đủ Mã đơn hàng và Mã bảo mật.');
+            showAlert('error', t().errLookupMissing);
           }
           return;
         }
@@ -961,7 +1419,7 @@
           const data = await res.json();
           if (!res.ok) {
             renderLockedOrder(null, false);
-            showAlert('error', data?.detail?.message || 'Không tìm thấy đơn hàng hoặc mã bảo mật không hợp lệ.');
+            showAlert('error', data?.detail?.message || t().errLookupNotFound);
             return;
           }
           activeConfirmToken = token;
@@ -970,7 +1428,7 @@
             enterAddressChangeMode();
           }
         } catch (_) {
-          if (!silent) showAlert('error', 'Không thể kết nối tới máy chủ để kiểm tra đơn hàng.');
+          if (!silent) showAlert('error', t().errLookupConnect);
         } finally {
           lookupBtn.disabled = false;
         }
@@ -995,6 +1453,10 @@
 
       changeOrderBtn.addEventListener('click', () => {
         if (isUrlLocked) return;
+        stopChallengePolling();
+        challengeCode = '';
+        challengeSecret = '';
+        challengeVerified = false;
         lockedOrder = null;
         activeConfirmToken = '';
         isAddressChangeMode = false;
@@ -1023,21 +1485,27 @@
         ev.preventDefault();
         clearAlert();
 
+        const d = t();
         if (!lockedOrder || !lockedOrder.order_id || !activeConfirmToken) {
-          showAlert('error', 'Thiếu mã đơn hàng hoặc mã bảo mật. Vui lòng mở lại đúng link xác nhận.');
+          showAlert('error', d.errSubmitMissing);
           return;
         }
 
         if (requireYoutubeOAuth && !youtubeAccessToken) {
-          showAlert('error', 'Vui lòng bấm "Đăng nhập & xác thực kênh YouTube" trước khi gửi.');
+          showAlert('error', d.ytErrRequired);
+          return;
+        }
+
+        if (!requireYoutubeOAuth && (!challengeSecret || !challengeVerified)) {
+          showAlert('error', d.otpErrRequired(challengeCode));
           return;
         }
 
         const payload = {
           order_id: lockedOrder.order_id,
           confirm_token: activeConfirmToken,
-          verify_handle: requireYoutubeOAuth ? null : verifyHandleInput.value.trim(),
           youtube_access_token: requireYoutubeOAuth ? youtubeAccessToken : null,
+          challenge_secret: requireYoutubeOAuth ? null : challengeSecret,
           previous_phone: isAddressChangeMode && !requireYoutubeOAuth ? previousPhoneInput.value.trim() : null,
           allow_address_change: isAddressChangeMode,
           customer_name: nameInput.value.trim() || null,
@@ -1063,7 +1531,7 @@
         }
 
         submitBtn.disabled = true;
-        submitBtn.textContent = isAddressChangeMode ? 'Đang cập nhật địa chỉ...' : 'Đang xác nhận & khóa đơn...';
+        submitBtn.textContent = isAddressChangeMode ? d.submitAddrChangeBusy : d.submitConfirmBusy;
         try {
           const res = await fetch('/api/orders/confirm', {
             method: 'POST',
@@ -1075,29 +1543,35 @@
             if (res.status === 409 && data?.detail?.code === 'order_already_confirmed') {
               await lookupOrder(lockedOrder.order_id, activeConfirmToken, true, false);
             }
-            showAlert('error', data?.detail?.message || 'Không thể xác nhận đơn hàng. Vui lòng kiểm tra lại thông tin.');
+            showAlert('error', data?.detail?.message || d.errSubmitFailed);
             return;
           }
           const ord = data.order;
           const wasAddrChange = isAddressChangeMode;
           isAddressChangeMode = false;
+          stopChallengePolling();
+          clearSavedOtpSession();
+          challengeCode = '';
+          challengeSecret = '';
+          challengeVerified = false;
           saveBuyerProfile();
           renderLockedOrder(ord, true);
+          const sd = t();
           alreadyLockedBanner.classList.add('hidden');
           addressChangeBanner.classList.add('hidden');
           form.classList.add('hidden');
           successTitle.textContent = wasAddrChange
-            ? '✅ Đã cập nhật địa chỉ giao hàng mới thành công!'
-            : '🔒 Đơn hàng đã được xác nhận & khóa thành công!';
+            ? sd.successTitleAddrChange
+            : sd.successTitleConfirm;
           successCard.classList.remove('hidden');
           const itemsStr = (ord.items || []).map((i) => i.product_name + ' x' + i.quantity).join(', ');
           successDetails.innerHTML = '';
           [
-            'Mã đơn: #' + ord.order_id + ' (ĐÃ KHÓA)',
-            'Người nhận: ' + ord.customer_name + ' (' + ord.customer_handle + ')',
-            'Sản phẩm & số lượng: ' + itemsStr,
-            'Tổng tiền COD: $' + Number(ord.total_amount).toFixed(2),
-            'Giao đến: ' + ord.shipping_address
+            sd.successOrderLine(ord.order_id),
+            sd.successRecipientLine(ord.customer_name, ord.customer_handle),
+            sd.successItemsLine(itemsStr),
+            sd.successTotalLine(ord.total_amount),
+            sd.successShipLine(ord.shipping_address)
           ].forEach((line) => {
             const p = document.createElement('div');
             p.style.marginBottom = '4px';
@@ -1105,17 +1579,16 @@
             successDetails.appendChild(p);
           });
         } catch (_) {
-          showAlert('error', 'Lỗi kết nối máy chủ. Vui lòng thử lại.');
+          showAlert('error', t().errSubmitConnect);
         } finally {
           submitBtn.disabled = false;
           submitBtn.textContent = isAddressChangeMode
-            ? 'Cập nhật địa chỉ giao hàng mới'
-            : 'Xác nhận & khóa đơn hàng COD';
+            ? t().submitAddrChange
+            : t().submitConfirm;
         }
       });
 
       loadSavedBuyerProfile();
-      initYoutubeOAuthIfConfigured();
 
       const pathParts = window.location.pathname.replace(/\/+$/, '').split('/');
       const pathOrderId =
@@ -1126,16 +1599,22 @@
       const queryOrderId = params.get('order_id') || '';
       const queryToken = params.get('token') || '';
       const queryMode = (params.get('mode') || '').trim().toLowerCase();
+      const queryLang = (params.get('lang') || '').trim().toLowerCase();
+      if (queryLang === 'en' || queryLang === 'vi') {
+        applyLanguage(queryLang);
+      }
 
       const initialOrderId = (pathOrderId || queryOrderId).trim();
-      if (initialOrderId && queryToken) {
-        isUrlLocked = true;
-        lookupSection.classList.add('hidden');
-        lookupOrder(initialOrderId, queryToken, false, queryMode === 'change_address');
-      } else if (initialOrderId && !queryToken) {
-        lookupOrderInput.value = initialOrderId;
-        showAlert('error', 'Link xác nhận thiếu mã bảo mật (?token=...). Vui lòng mở đúng link từ chat livestream.');
-      }
+      initYoutubeOAuthIfConfigured().finally(() => {
+        if (initialOrderId && queryToken) {
+          isUrlLocked = true;
+          lookupSection.classList.add('hidden');
+          lookupOrder(initialOrderId, queryToken, false, queryMode === 'change_address');
+        } else if (initialOrderId && !queryToken) {
+          lookupOrderInput.value = initialOrderId;
+          showAlert('error', t().errMissingToken);
+        }
+      });
     })();
   </script>
 </body>

@@ -547,11 +547,6 @@ def get_tool_definitions() -> list[dict[str, Any]]:
     ]
 
 
-def list_agent_tools() -> tuple[str, ...]:
-    """Return the stable tool registry names in declaration order."""
-    return tuple(AGENT_TOOL_REGISTRY)
-
-
 def select_tool_for_intent(intent: Intent | str | None) -> str | None:
     """Select the tool for a deterministic intent-to-tool dispatch.
 
@@ -598,46 +593,3 @@ def execute_agent_tool(
     if tool_name == "get_order_status":
         return handler(query=query)
     raise ValueError(f"No argument mapping defined for tool {tool_name!r}")
-
-
-def run_agent_workflow(
-    message: str,
-    *,
-    dataset: SyntheticDataset | None = None,
-    comments: Sequence[SimulatedComment | Mapping[str, Any]] | None = None,
-    events: Iterable[Mapping[str, Any] | Any] | None = None,
-    minimum_question_frequency: int = 2,
-) -> dict[str, Any]:
-    """Run the explicit intent-to-tool workflow used by the agent.
-
-    This is a deterministic dispatcher, not native LLM function calling.
-    """
-    question = _ensure_text(message, field_name="message")
-    intent = classify_intent(question, product_names=tuple(product.name for product in (dataset or load_synthetic_data()).products)).intent
-    tool_name = select_tool_for_intent(intent)
-    if tool_name is None:
-        return {
-            "intent": intent,
-            "tool_name": None,
-            "status": "needs_review",
-            "evidence": [],
-            "reason": "No supported tool matches this intent.",
-            "synthetic_data": True,
-        }
-    tool_result = execute_agent_tool(
-        tool_name,
-        query=question,
-        dataset=dataset,
-        comments=comments,
-        events=events,
-        minimum_question_frequency=minimum_question_frequency,
-    )
-    return {
-        "intent": intent,
-        "tool_name": tool_name,
-        "status": "ok" if tool_result.ok else "needs_review",
-        "evidence": tool_result.data.get("source_refs") or tool_result.data.get("items") or [],
-        "error": tool_result.error,
-        "result": tool_result.data,
-        "synthetic_data": True,
-    }

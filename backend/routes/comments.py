@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import logging
+import time
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException, Query
@@ -29,6 +30,7 @@ from backend.order_parser import (
 from backend.order_service import (
     process_auto_order_intent,
     process_followup_shipping_comment,
+    verify_live_chat_challenge_comment,
 )
 from backend.schemas import (
     MAX_STORED_COMMENTS,
@@ -155,6 +157,7 @@ def build_comments_router(rt: AppRuntime) -> APIRouter:
 
     @router.post("/api/plugin/comments", response_model=ClassifiedLiveComment)
     async def receive_comment(payload: LiveCommentPayload) -> ClassifiedLiveComment:
+        started_at = time.perf_counter()
         safe_incoming_id = to_safe_id(payload.comment_id)
         for existing in rt.recent_comments:
             if existing.comment_id == safe_incoming_id:
@@ -180,20 +183,34 @@ def build_comments_router(rt: AppRuntime) -> APIRouter:
             moderator=rt.moderator,
         )
 
-        if result.moderation_status == "allowed" and author_type not in {"owner", "moderator"}:
-            await enhance_vietnamese_and_live_stock_qa(rt, payload.text, result)
-
-        can_attempt_order = (
-            result.moderation_status == "allowed"
-            and author_type not in {"owner", "moderator"}
-            and not is_bot_echo_text(payload.text)
+        verified_order_id = (
+            verify_live_chat_challenge_comment(rt, payload.sender, payload.text)
+            if result.moderation_status == "allowed" and author_type not in {"owner", "moderator"}
+            else None
         )
-        order_attempt = parse_order_request(payload.text) if can_attempt_order else None
 
-        if order_attempt is not None:
-            await process_auto_order_intent(rt, payload, order_attempt, result)
-        elif can_attempt_order:
-            await process_followup_shipping_comment(rt, payload, result)
+        if verified_order_id is not None:
+            result.intent = "consequential_action"
+            result.action_lane = "silent_drop"
+            result.incident_logged = False
+            result.needs_human_review = False
+            result.reason = f"Verified order #{verified_order_id} ownership via live chat OTP"
+            result.answer_draft = None
+        else:
+            if result.moderation_status == "allowed" and author_type not in {"owner", "moderator"}:
+                await enhance_vietnamese_and_live_stock_qa(rt, payload.text, result)
+
+            can_attempt_order = (
+                result.moderation_status == "allowed"
+                and author_type not in {"owner", "moderator"}
+                and not is_bot_echo_text(payload.text)
+            )
+            order_attempt = parse_order_request(payload.text) if can_attempt_order else None
+
+            if order_attempt is not None:
+                await process_auto_order_intent(rt, payload, order_attempt, result)
+            elif can_attempt_order:
+                await process_followup_shipping_comment(rt, payload, result)
 
         thread = rt.threads_by_comment.setdefault(result.comment_id, [])
         draft_ready = bool(
@@ -211,6 +228,18 @@ def build_comments_router(rt: AppRuntime) -> APIRouter:
                     text=result.answer_draft.answer,
                 )
             )
+        if result.auto_order is not None:
+            result.synthesis_source = "order_engine"
+        elif result.answer_draft and result.answer_draft.reason and "ollama" in result.answer_draft.reason.casefold():
+            result.synthesis_source = "ollama_llm"
+        elif result.answer_draft and result.answer_draft.sources:
+            result.synthesis_source = "rag_grounded"
+        elif result.answer_draft and result.answer_draft.answer:
+            result.synthesis_source = "rules_template"
+        else:
+            result.synthesis_source = "none"
+        result.processing_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
+
         result.thread_messages = thread
         rt.upsert_recent_comment(result)
 

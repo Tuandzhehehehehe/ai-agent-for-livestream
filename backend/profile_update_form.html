@@ -1,0 +1,653 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cập Nhật Thông Tin Giao Hàng Mặc Định</title>
+  <style>
+    :root {
+      --bg: #f3effb;
+      --card: #ffffff;
+      --accent: #673ab7;
+      --accent-dark: #512da8;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --locked-bg: #f8fafc;
+      --locked-border: #cbd5e1;
+      --ok-bg: #ecfdf5;
+      --ok-border: #10b981;
+      --ok-text: #065f46;
+      --err-bg: #fef2f2;
+      --err-border: #ef4444;
+      --err-text: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 12px 48px;
+      font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 640px; margin: 0 auto; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px 24px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+    .header-card { border-top: 10px solid var(--accent); }
+    h1 { margin: 0 0 6px; font-size: 24px; font-weight: 700; color: #111827; }
+    .subtitle { margin: 0; font-size: 14px; color: var(--muted); }
+    .req { color: #dc2626; margin-left: 3px; }
+    .field-label { display: block; font-size: 15px; font-weight: 600; margin-bottom: 8px; color: #111827; }
+    .field-hint { font-size: 12px; color: var(--muted); margin: -4px 0 10px; }
+    input[type="text"], input[type="tel"], textarea {
+      width: 100%;
+      border: none;
+      border-bottom: 1.5px solid #d1d5db;
+      padding: 8px 2px;
+      font-size: 15px;
+      color: var(--text);
+      background: transparent;
+      outline: none;
+      font-family: inherit;
+    }
+    input:focus, textarea:focus { border-bottom: 2px solid var(--accent); }
+    textarea { resize: vertical; min-height: 54px; }
+    .info-card { border-left: 4px solid var(--accent); background: #faf7ff; }
+    .info-card.confirmed { border-left-color: var(--ok-border); background: var(--ok-bg); }
+    .readonly-box {
+      background: var(--locked-bg);
+      border: 1px solid var(--locked-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-top: 8px;
+    }
+    .readonly-box-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #64748b;
+      font-weight: 700;
+      margin-bottom: 3px;
+    }
+    .readonly-box-value { font-size: 15px; font-weight: 700; color: #0f172a; word-break: break-word; }
+    .security-card { border-left: 4px solid #dc2626; background: #fff7f7; }
+    .security-card.verified { border-left-color: var(--ok-border); background: var(--ok-bg); }
+    .otp-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+    .otp-code-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      padding: 8px 16px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1.5px dashed #dc2626;
+      color: #991b1b;
+      user-select: all;
+    }
+    .security-card.verified .otp-code-box { border-color: var(--ok-border); color: var(--ok-text); }
+    .otp-status { font-size: 13px; color: #991b1b; margin-top: 8px; font-weight: 500; }
+    .verified-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #d1fae5;
+      color: #065f46;
+      font-size: 13px;
+      font-weight: 600;
+      margin-top: 8px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 22px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: #ffffff; }
+    .btn-primary:hover { background: var(--accent-dark); }
+    .btn-secondary { background: #ede9fe; color: var(--accent-dark); padding: 8px 14px; font-size: 13px; }
+    .btn-youtube { background: #dc2626; color: #ffffff; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .clear-link {
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 6px;
+    }
+    .alert {
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert.error { background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-text); }
+    .alert.success { background: var(--ok-bg); border: 1px solid var(--ok-border); color: var(--ok-text); }
+    .footer-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card header-card">
+      <h1 id="pageHeading">Cập Nhật Thông Tin Giao Hàng Mặc Định</h1>
+      <p id="pageSubtitle" class="subtitle">
+        Cập nhật SĐT &amp; địa chỉ giao hàng mặc định cho tài khoản YouTube của bạn. Các đơn hàng mới trong phiên livestream sẽ tự động dùng thông tin này (không làm thay đổi các đơn cũ đã giao).
+      </p>
+    </div>
+
+    <div id="alertBox" class="alert"></div>
+
+    <div id="profileInfoCard" class="card info-card hidden">
+      <strong id="profileInfoTitle" style="font-size: 16px; color: #111827;">👤 Hồ sơ khách hàng Livestream</strong>
+      <div class="readonly-box">
+        <div id="handleLabel" class="readonly-box-label">Tài khoản YouTube (đã ẩn bớt)</div>
+        <div id="maskedHandleEl" class="readonly-box-value">—</div>
+      </div>
+      <div id="currentShippingBox" class="readonly-box hidden">
+        <div id="currentShippingLabel" class="readonly-box-label">Địa chỉ mặc định hiện tại (đã che bảo mật)</div>
+        <div id="currentShippingEl" class="readonly-box-value" style="font-size: 14px;">—</div>
+      </div>
+    </div>
+
+    <form id="profileForm" class="hidden" autocomplete="on">
+      <div id="youtubeOAuthCard" class="card security-card hidden">
+        <label id="ytOAuthLabel" class="field-label">Xác thực chính chủ kênh YouTube <span class="req">*</span></label>
+        <div id="ytOAuthHint" class="field-hint">
+          Đăng nhập đúng tài khoản Google/YouTube của bạn để xác thực chính chủ trước khi cập nhật hồ sơ.
+        </div>
+        <button id="youtubeSignInBtn" type="button" class="btn btn-youtube">▶ Đăng nhập &amp; xác thực kênh YouTube</button>
+        <div id="youtubeVerifiedPill" class="verified-pill hidden"></div>
+      </div>
+
+      <div id="liveChatVerifyCard" class="card security-card">
+        <label id="otpLabel" class="field-label">Xác thực chính chủ qua Live Chat YouTube <span class="req">*</span></label>
+        <div id="otpHint" class="field-hint">
+          Copy và bình luận mã bên dưới vào khung <strong>Live Chat YouTube</strong> bằng đúng tài khoản của bạn để chống mạo danh.
+        </div>
+        <div class="otp-row">
+          <div id="otpCodeBox" class="otp-code-box">Đang tạo mã...</div>
+          <button id="copyOtpBtn" type="button" class="btn btn-secondary">📋 Sao chép mã</button>
+          <button id="refreshOtpBtn" type="button" class="clear-link">↻ Tạo mã mới</button>
+        </div>
+        <div id="otpPendingStatus" class="otp-status">⏳ Đang chờ bạn bình luận mã trên trong Live Chat YouTube...</div>
+        <div id="otpVerifiedPill" class="verified-pill hidden"></div>
+      </div>
+
+      <div id="previousPhoneCard" class="card security-card hidden">
+        <label id="prevPhoneLabel" class="field-label" for="previousPhoneInput">Xác minh SĐT cũ đã lưu trong hồ sơ <span class="req">*</span></label>
+        <div id="prevPhoneHint" class="field-hint">
+          Nhập chính xác SĐT cũ bạn đã đăng ký ở lần mua trước để chứng minh chính chủ.
+        </div>
+        <input id="previousPhoneInput" name="previous_phone" type="tel" placeholder="Nhập SĐT cũ đã lưu" autocomplete="off" />
+      </div>
+
+      <div class="card">
+        <label id="phoneLabel" class="field-label" for="phoneInput">1. Số điện thoại nhận hàng mới <span class="req">*</span></label>
+        <div id="phoneHint" class="field-hint">Shipper sẽ liên hệ số này khi giao các đơn hàng COD mới</div>
+        <input id="phoneInput" name="phone" type="tel" required placeholder="0912345678" autocomplete="tel" />
+      </div>
+
+      <div class="card">
+        <label id="addressLabel" class="field-label" for="addressInput">2. Địa chỉ giao hàng mới chi tiết <span class="req">*</span></label>
+        <div id="addressHint" class="field-hint">Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố</div>
+        <textarea id="addressInput" name="shipping_address" autocomplete="street-address" required placeholder="123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh"></textarea>
+      </div>
+
+      <div class="card">
+        <label id="nameLabel" class="field-label" for="nameInput">3. Họ và tên người nhận (không bắt buộc)</label>
+        <input id="nameInput" name="customer_name" type="text" placeholder="Nguyễn Văn A" autocomplete="name" />
+      </div>
+
+      <div class="footer-actions">
+        <button id="submitBtn" type="submit" class="btn btn-primary">Lưu thông tin giao hàng mặc định</button>
+        <button id="resetBtn" type="button" class="clear-link">Xóa thông tin đã nhập</button>
+      </div>
+    </form>
+
+    <div id="successCard" class="card info-card confirmed hidden">
+      <h2 id="successTitle" style="margin: 0 0 8px; color: #065f46; font-size: 20px;">✅ Đã cập nhật thông tin giao hàng mặc định thành công!</h2>
+      <p id="successDesc" style="margin: 0 0 12px; font-size: 14px; color: #047857;">
+        Từ bây giờ, khi bạn bình luận chốt đơn trong livestream, hệ thống sẽ tự động dùng SĐT &amp; địa chỉ mới bên dưới (các đơn cũ đã giao không bị ảnh hưởng).
+      </p>
+      <div id="successDetails" style="font-size: 14px; color: #1f2937;"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const alertBox = document.getElementById('alertBox');
+      const profileInfoCard = document.getElementById('profileInfoCard');
+      const maskedHandleEl = document.getElementById('maskedHandleEl');
+      const currentShippingBox = document.getElementById('currentShippingBox');
+      const currentShippingEl = document.getElementById('currentShippingEl');
+      const form = document.getElementById('profileForm');
+      const youtubeOAuthCard = document.getElementById('youtubeOAuthCard');
+      const youtubeSignInBtn = document.getElementById('youtubeSignInBtn');
+      const youtubeVerifiedPill = document.getElementById('youtubeVerifiedPill');
+      const liveChatVerifyCard = document.getElementById('liveChatVerifyCard');
+      const otpCodeBox = document.getElementById('otpCodeBox');
+      const copyOtpBtn = document.getElementById('copyOtpBtn');
+      const refreshOtpBtn = document.getElementById('refreshOtpBtn');
+      const otpPendingStatus = document.getElementById('otpPendingStatus');
+      const otpVerifiedPill = document.getElementById('otpVerifiedPill');
+      const previousPhoneCard = document.getElementById('previousPhoneCard');
+      const previousPhoneInput = document.getElementById('previousPhoneInput');
+      const phoneInput = document.getElementById('phoneInput');
+      const addressInput = document.getElementById('addressInput');
+      const nameInput = document.getElementById('nameInput');
+      const submitBtn = document.getElementById('submitBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const successCard = document.getElementById('successCard');
+      const successDetails = document.getElementById('successDetails');
+
+      const I18N = {
+        vi: {
+          pageTitle: 'Cập Nhật Thông Tin Giao Hàng Mặc Định',
+          pageSubtitle: 'Cập nhật SĐT & địa chỉ giao hàng mặc định cho tài khoản YouTube của bạn. Các đơn hàng mới trong phiên livestream sẽ tự động dùng thông tin này (không làm thay đổi các đơn cũ đã giao).',
+          profileInfoTitle: '👤 Hồ sơ khách hàng Livestream',
+          handleLabel: 'Tài khoản YouTube (đã ẩn bớt)',
+          currentShippingLabel: 'Địa chỉ mặc định hiện tại (đã che bảo mật)',
+          ytOAuthLabelHtml: 'Xác thực chính chủ kênh YouTube <span class="req">*</span>',
+          ytOAuthHint: 'Đăng nhập đúng tài khoản Google/YouTube của bạn để xác thực chính chủ trước khi cập nhật hồ sơ.',
+          ytSignInBtn: '▶ Đăng nhập & xác thực kênh YouTube',
+          ytVerifiedPill: '✓ Đã đăng nhập tài khoản YouTube (sẽ đối chiếu khi gửi)',
+          ytErrFailed: 'Xác thực tài khoản YouTube không thành công. Vui lòng thử lại.',
+          ytErrLoading: 'Đang tải thư viện xác thực Google/YouTube, vui lòng thử lại sau giây lát.',
+          ytErrRequired: 'Vui lòng bấm "Đăng nhập & xác thực kênh YouTube" trước khi gửi.',
+          otpLabelHtml: 'Xác thực chính chủ qua Live Chat YouTube <span class="req">*</span>',
+          otpHintHtml: 'Copy và bình luận mã bên dưới vào khung <strong>Live Chat YouTube</strong> bằng đúng tài khoản của bạn để chống mạo danh.',
+          otpGenerating: 'Đang tạo mã...',
+          otpCopyBtn: '📋 Sao chép mã',
+          otpCopiedBtn: '✓ Đã sao chép!',
+          otpRefreshBtn: '↻ Tạo mã mới',
+          otpPendingWithCode: (code) => '⏳ Đang chờ bạn bình luận mã ' + code + ' trong Live Chat YouTube bằng đúng tài khoản của bạn...',
+          otpPendingWait: '⏳ Đang tạo mã xác thực...',
+          otpVerifiedPill: '✓ Đã xác thực chính chủ kênh YouTube qua Live Chat!',
+          otpErrRequired: (code) => 'Vui lòng bình luận mã xác thực ' + (code || '') + ' trong Live Chat YouTube trước khi lưu.',
+          prevPhoneLabelHtml: 'Xác minh SĐT cũ đã lưu trong hồ sơ <span class="req">*</span>',
+          prevPhoneHint: 'Nhập chính xác SĐT cũ bạn đã đăng ký ở lần mua trước để chứng minh chính chủ.',
+          prevPhonePlaceholder: 'Nhập SĐT cũ đã lưu',
+          phoneLabelHtml: '1. Số điện thoại nhận hàng mới <span class="req">*</span>',
+          phoneHint: 'Shipper sẽ liên hệ số này khi giao các đơn hàng COD mới',
+          phonePlaceholder: '0912345678',
+          addressLabelHtml: '2. Địa chỉ giao hàng mới chi tiết <span class="req">*</span>',
+          addressHint: 'Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố',
+          addressPlaceholder: '123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh',
+          nameLabel: '3. Họ và tên người nhận (không bắt buộc)',
+          namePlaceholder: 'Nguyễn Văn A',
+          submitBtn: 'Lưu thông tin giao hàng mặc định',
+          submitBusy: 'Đang lưu thông tin...',
+          resetBtn: 'Xóa thông tin đã nhập',
+          successTitle: '✅ Đã cập nhật thông tin giao hàng mặc định thành công!',
+          successDesc: 'Từ bây giờ, khi bạn bình luận chốt đơn trong livestream, hệ thống sẽ tự động dùng SĐT & địa chỉ mới bên dưới (các đơn cũ đã giao không bị ảnh hưởng).',
+          successLines: (p) => [
+            'Tài khoản: ' + p.customer_handle,
+            'Người nhận: ' + p.customer_name,
+            'SĐT mặc định mới: ' + p.phone,
+            'Địa chỉ mặc định mới: ' + p.shipping_address
+          ],
+          errInvalidLink: 'Link cập nhật hồ sơ thiếu thông tin hoặc mã bảo mật (?handle=...&token=...). Vui lòng mở đúng link từ chat livestream.',
+          errConnect: 'Lỗi kết nối máy chủ. Vui lòng thử lại.'
+        },
+        en: {
+          pageTitle: 'Update Default Shipping Profile',
+          pageSubtitle: 'Update your default phone & shipping address for your YouTube account. New orders in this livestream will automatically use these details (past shipped orders are untouched).',
+          profileInfoTitle: '👤 Livestream Buyer Profile',
+          handleLabel: 'YouTube Account (Masked)',
+          currentShippingLabel: 'Current Default Shipping Info (Masked)',
+          ytOAuthLabelHtml: 'Verify YouTube Channel Ownership <span class="req">*</span>',
+          ytOAuthHint: 'Sign in with your exact Google/YouTube account to verify ownership before updating your profile.',
+          ytSignInBtn: '▶ Sign in & verify YouTube channel',
+          ytVerifiedPill: '✓ Signed in to YouTube (will verify on submit)',
+          ytErrFailed: 'YouTube verification failed. Please try again.',
+          ytErrLoading: 'Loading Google/YouTube verification library, please try again in a moment.',
+          ytErrRequired: 'Please click "Sign in & verify YouTube channel" before saving.',
+          otpLabelHtml: 'Verify Ownership via YouTube Live Chat <span class="req">*</span>',
+          otpHintHtml: 'Copy and comment the code below in <strong>YouTube Live Chat</strong> from your exact account to prevent impersonation.',
+          otpGenerating: 'Generating code...',
+          otpCopyBtn: '📋 Copy Code',
+          otpCopiedBtn: '✓ Copied!',
+          otpRefreshBtn: '↻ New Code',
+          otpPendingWithCode: (code) => '⏳ Waiting for you to comment ' + code + ' in YouTube Live Chat from your account...',
+          otpPendingWait: '⏳ Generating verification code...',
+          otpVerifiedPill: '✓ Verified YouTube channel ownership via Live Chat!',
+          otpErrRequired: (code) => 'Please comment verification code ' + (code || '') + ' in YouTube Live Chat before saving.',
+          prevPhoneLabelHtml: 'Verify Previously Saved Phone Number <span class="req">*</span>',
+          prevPhoneHint: 'Enter the exact phone number saved from your previous order to prove ownership.',
+          prevPhonePlaceholder: 'Enter previous phone number',
+          phoneLabelHtml: '1. New delivery phone number <span class="req">*</span>',
+          phoneHint: 'The courier will contact this number for new COD orders',
+          phonePlaceholder: '+1 555-019-2834 or 0912345678',
+          addressLabelHtml: '2. New full shipping address <span class="req">*</span>',
+          addressHint: 'Street number, street name, apartment/ward, city, state/province',
+          addressPlaceholder: '123 Main Street, Apt 4B, New York, NY',
+          nameLabel: '3. Recipient full name (optional)',
+          namePlaceholder: 'Alex Rivera',
+          submitBtn: 'Save Default Shipping Info',
+          submitBusy: 'Saving...',
+          resetBtn: 'Clear entered info',
+          successTitle: '✅ Default Shipping Profile Updated!',
+          successDesc: 'From now on, new livestream orders you place will automatically use the phone & address below (past orders are not changed).',
+          successLines: (p) => [
+            'Account: ' + p.customer_handle,
+            'Recipient: ' + p.customer_name,
+            'New Default Phone: ' + p.phone,
+            'New Default Address: ' + p.shipping_address
+          ],
+          errInvalidLink: 'Profile update link is missing parameters (?handle=...&token=...). Please open the exact link from livestream chat.',
+          errConnect: 'Server connection error. Please try again.'
+        }
+      };
+
+      let currentLang = 'vi';
+      let activeHandle = '';
+      let activeToken = '';
+      let hasSavedPhone = false;
+      let requireYoutubeOAuth = false;
+      let youtubeOAuthClientId = '';
+      let youtubeAccessToken = '';
+      let youtubeTokenClient = null;
+      let challengeCode = '';
+      let challengeSecret = '';
+      let challengeVerified = false;
+      let challengePollTimer = null;
+
+      function t() { return I18N[currentLang] || I18N.vi; }
+
+      function applyLanguage(lang) {
+        currentLang = lang === 'en' ? 'en' : 'vi';
+        const d = t();
+        document.documentElement.lang = currentLang;
+        document.title = d.pageTitle;
+        document.getElementById('pageHeading').textContent = d.pageTitle;
+        document.getElementById('pageSubtitle').textContent = d.pageSubtitle;
+        document.getElementById('profileInfoTitle').textContent = d.profileInfoTitle;
+        document.getElementById('handleLabel').textContent = d.handleLabel;
+        document.getElementById('currentShippingLabel').textContent = d.currentShippingLabel;
+        document.getElementById('ytOAuthLabel').innerHTML = d.ytOAuthLabelHtml;
+        document.getElementById('ytOAuthHint').textContent = d.ytOAuthHint;
+        youtubeSignInBtn.textContent = d.ytSignInBtn;
+        document.getElementById('otpLabel').innerHTML = d.otpLabelHtml;
+        document.getElementById('otpHint').innerHTML = d.otpHintHtml;
+        copyOtpBtn.textContent = d.otpCopyBtn;
+        refreshOtpBtn.textContent = d.otpRefreshBtn;
+        document.getElementById('prevPhoneLabel').innerHTML = d.prevPhoneLabelHtml;
+        document.getElementById('prevPhoneHint').textContent = d.prevPhoneHint;
+        previousPhoneInput.placeholder = d.prevPhonePlaceholder;
+        document.getElementById('phoneLabel').innerHTML = d.phoneLabelHtml;
+        document.getElementById('phoneHint').textContent = d.phoneHint;
+        phoneInput.placeholder = d.phonePlaceholder;
+        document.getElementById('addressLabel').innerHTML = d.addressLabelHtml;
+        document.getElementById('addressHint').textContent = d.addressHint;
+        addressInput.placeholder = d.addressPlaceholder;
+        document.getElementById('nameLabel').textContent = d.nameLabel;
+        nameInput.placeholder = d.namePlaceholder;
+        submitBtn.textContent = d.submitBtn;
+        resetBtn.textContent = d.resetBtn;
+        document.getElementById('successTitle').textContent = d.successTitle;
+        document.getElementById('successDesc').textContent = d.successDesc;
+        renderOtpUI();
+      }
+
+      function showAlert(type, msg) {
+        alertBox.className = 'alert show ' + type;
+        alertBox.textContent = msg;
+      }
+      function clearAlert() {
+        alertBox.className = 'alert';
+        alertBox.textContent = '';
+      }
+
+      function stopPolling() {
+        if (challengePollTimer) {
+          clearInterval(challengePollTimer);
+          challengePollTimer = null;
+        }
+      }
+
+      function renderOtpUI() {
+        const d = t();
+        if (challengeVerified) {
+          liveChatVerifyCard.classList.add('verified');
+          otpCodeBox.textContent = challengeCode || '—';
+          otpPendingStatus.classList.add('hidden');
+          otpVerifiedPill.textContent = d.otpVerifiedPill;
+          otpVerifiedPill.classList.remove('hidden');
+        } else {
+          liveChatVerifyCard.classList.remove('verified');
+          otpCodeBox.textContent = challengeCode || d.otpGenerating;
+          otpPendingStatus.classList.remove('hidden');
+          otpPendingStatus.textContent = challengeCode ? d.otpPendingWithCode(challengeCode) : d.otpPendingWait;
+          otpVerifiedPill.classList.add('hidden');
+        }
+      }
+
+      async function pollStatus() {
+        if (requireYoutubeOAuth || !activeHandle || !activeToken || !challengeSecret || challengeVerified) return;
+        try {
+          const qs = new URLSearchParams({
+            handle: activeHandle,
+            token: activeToken,
+            challenge_secret: challengeSecret
+          });
+          const res = await fetch('/api/profile/verification-status?' + qs.toString());
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.verified) {
+            challengeVerified = true;
+            stopPolling();
+            renderOtpUI();
+            clearAlert();
+          }
+        } catch (_) {}
+      }
+
+      async function requestChallenge() {
+        if (requireYoutubeOAuth || !activeHandle || !activeToken) return;
+        stopPolling();
+        challengeCode = '';
+        challengeSecret = '';
+        challengeVerified = false;
+        renderOtpUI();
+        try {
+          const res = await fetch('/api/profile/verification-challenge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ handle: activeHandle, profile_token: activeToken })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            showAlert('error', data?.detail?.message || t().errConnect);
+            return;
+          }
+          challengeCode = data.code || '';
+          challengeSecret = data.challenge_secret || '';
+          challengeVerified = Boolean(data.verified);
+          renderOtpUI();
+          challengePollTimer = setInterval(pollStatus, 2500);
+        } catch (_) {
+          showAlert('error', t().errConnect);
+        }
+      }
+
+      copyOtpBtn.addEventListener('click', async () => {
+        if (!challengeCode) return;
+        try {
+          await navigator.clipboard.writeText(challengeCode);
+          copyOtpBtn.textContent = t().otpCopiedBtn;
+          setTimeout(() => { copyOtpBtn.textContent = t().otpCopyBtn; }, 1500);
+        } catch (_) {}
+      });
+
+      refreshOtpBtn.addEventListener('click', requestChallenge);
+
+      youtubeSignInBtn.addEventListener('click', () => {
+        clearAlert();
+        if (!youtubeTokenClient) {
+          showAlert('error', t().ytErrLoading);
+          return;
+        }
+        youtubeTokenClient.requestAccessToken({ prompt: 'select_account' });
+      });
+
+      resetBtn.addEventListener('click', () => {
+        form.reset();
+        clearAlert();
+      });
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        clearAlert();
+        const d = t();
+        if (requireYoutubeOAuth && !youtubeAccessToken) {
+          showAlert('error', d.ytErrRequired);
+          return;
+        }
+        if (!requireYoutubeOAuth && (!challengeSecret || !challengeVerified)) {
+          showAlert('error', d.otpErrRequired(challengeCode));
+          return;
+        }
+        submitBtn.disabled = true;
+        submitBtn.textContent = d.submitBusy;
+        try {
+          const res = await fetch('/api/profile/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              handle: activeHandle,
+              profile_token: activeToken,
+              youtube_access_token: requireYoutubeOAuth ? youtubeAccessToken : null,
+              challenge_secret: requireYoutubeOAuth ? null : challengeSecret,
+              previous_phone: !requireYoutubeOAuth && hasSavedPhone ? previousPhoneInput.value.trim() : null,
+              customer_name: nameInput.value.trim() || null,
+              phone: phoneInput.value.trim(),
+              shipping_address: addressInput.value.trim()
+            })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            showAlert('error', data?.detail?.message || d.errConnect);
+            return;
+          }
+          stopPolling();
+          form.classList.add('hidden');
+          successCard.classList.remove('hidden');
+          successDetails.innerHTML = '';
+          d.successLines(data.profile).forEach((line) => {
+            const p = document.createElement('div');
+            p.style.marginBottom = '4px';
+            p.textContent = line;
+            successDetails.appendChild(p);
+          });
+        } catch (_) {
+          showAlert('error', d.errConnect);
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = t().submitBtn;
+        }
+      });
+
+      async function init() {
+        const params = new URLSearchParams(window.location.search);
+        activeHandle = (params.get('handle') || '').trim();
+        activeToken = (params.get('token') || '').trim();
+        const queryLang = (params.get('lang') || '').trim().toLowerCase();
+        if (queryLang === 'en' || queryLang === 'vi') applyLanguage(queryLang);
+
+        if (!activeHandle || !activeToken) {
+          showAlert('error', t().errInvalidLink);
+          return;
+        }
+
+        try {
+          const cfgRes = await fetch('/api/orders/public-config');
+          if (cfgRes.ok) {
+            const cfg = await cfgRes.json();
+            youtubeOAuthClientId = (cfg.youtube_oauth_client_id || '').trim();
+            requireYoutubeOAuth = Boolean(cfg.require_youtube_oauth && youtubeOAuthClientId);
+          }
+        } catch (_) {}
+
+        try {
+          const qs = new URLSearchParams({ handle: activeHandle, token: activeToken });
+          const res = await fetch('/api/profile/lookup?' + qs.toString());
+          const data = await res.json();
+          if (!res.ok) {
+            showAlert('error', data?.detail?.message || t().errInvalidLink);
+            return;
+          }
+          const prof = data.profile;
+          maskedHandleEl.textContent = prof.customer_handle || '—';
+          hasSavedPhone = Boolean(prof.has_saved_phone);
+          if (prof.current_shipping_masked) {
+            currentShippingEl.textContent = prof.current_shipping_masked;
+            currentShippingBox.classList.remove('hidden');
+          }
+          profileInfoCard.classList.remove('hidden');
+
+          if (requireYoutubeOAuth) {
+            youtubeOAuthCard.classList.remove('hidden');
+            liveChatVerifyCard.classList.add('hidden');
+            previousPhoneCard.classList.add('hidden');
+            previousPhoneInput.required = false;
+            const script = document.createElement('script');
+            script.src = 'https://accounts.google.com/gsi/client';
+            script.async = true;
+            script.defer = true;
+            script.onload = () => {
+              if (!window.google?.accounts?.oauth2) return;
+              youtubeTokenClient = window.google.accounts.oauth2.initTokenClient({
+                client_id: youtubeOAuthClientId,
+                scope: 'https://www.googleapis.com/auth/youtube.readonly',
+                callback: (tokenResponse) => {
+                  if (tokenResponse?.error || !tokenResponse?.access_token) {
+                    showAlert('error', t().ytErrFailed);
+                    return;
+                  }
+                  youtubeAccessToken = tokenResponse.access_token;
+                  youtubeOAuthCard.classList.add('verified');
+                  youtubeVerifiedPill.textContent = t().ytVerifiedPill;
+                  youtubeVerifiedPill.classList.remove('hidden');
+                  clearAlert();
+                }
+              });
+            };
+            document.head.appendChild(script);
+          } else {
+            youtubeOAuthCard.classList.add('hidden');
+            liveChatVerifyCard.classList.remove('hidden');
+            previousPhoneCard.classList.toggle('hidden', !hasSavedPhone);
+            previousPhoneInput.required = hasSavedPhone;
+            await requestChallenge();
+          }
+          form.classList.remove('hidden');
+        } catch (_) {
+          showAlert('error', t().errConnect);
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

@@ -90,11 +90,13 @@ class AppRuntime:
             ).strip().rstrip("/"),
         }
         self.youtube_oauth_client_id: str = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+        self.operator_api_key: str = os.getenv("OPERATOR_API_KEY", "").strip()
         self.confirm_token_secret: bytes = os.getenv(
             "ORDER_CONFIRM_SECRET", "livestream-ai-confirm-secret-v1"
         ).encode("utf-8")
         self.confirm_rate_limiter = ViewerRateLimiter(max_comments=20, window_seconds=60)
         self.confirm_fail_limiter = ViewerRateLimiter(max_comments=5, window_seconds=300)
+        self.order_verification_challenges: dict[str, dict[str, Any]] = {}
 
         self.orchestrator = MultiAgentOrchestrator(
             intent_model=self.intent_model,
@@ -129,6 +131,7 @@ class AppRuntime:
         order_id: str,
         *,
         mode: str | None = None,
+        lang: str | None = None,
     ) -> str:
         from urllib.parse import quote
 
@@ -140,6 +143,41 @@ class AppRuntime:
         url = f"{base}/confirm/{quote(clean_id, safe='')}?token={token}"
         if mode == "change_address":
             url += "&mode=change_address"
+        if lang in ("vi", "en"):
+            url += f"&lang={lang}"
+        return url
+
+    def generate_profile_token(self, handle: str) -> str:
+        norm = re.sub(r"[^a-z0-9]+", "", (handle or "").strip().lstrip("@").casefold())
+        return hmac.new(
+            self.confirm_token_secret,
+            f"profile::{norm}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:16]
+
+    def verify_profile_token(self, handle: str, token: str | None) -> bool:
+        provided = (token or "").strip().lower()
+        if not provided or not (handle or "").strip():
+            return False
+        expected = self.generate_profile_token(handle)
+        return hmac.compare_digest(provided, expected)
+
+    def build_profile_update_url(
+        self,
+        handle: str,
+        *,
+        lang: str | None = None,
+    ) -> str:
+        from urllib.parse import quote
+
+        base = self.form_settings.get("public_base_url", "").strip().rstrip("/")
+        clean_handle = (handle or "").strip()
+        if not base or not clean_handle:
+            return ""
+        token = self.generate_profile_token(clean_handle)
+        url = f"{base}/profile?handle={quote(clean_handle, safe='')}&token={token}"
+        if lang in ("vi", "en"):
+            url += f"&lang={lang}"
         return url
 
     def upsert_recent_comment(self, item: ClassifiedLiveComment) -> None:
@@ -375,6 +413,23 @@ class AppRuntime:
                 order_by_comment.get(doc.comment_id)
                 or (mem_item.auto_order if mem_item else None)
             )
+            inferred_synthesis: Literal["rules_template", "rag_grounded", "ollama_llm", "order_engine", "none"] = (
+                mem_item.synthesis_source
+                if mem_item is not None
+                else (
+                    "order_engine"
+                    if reconstructed_order is not None
+                    else (
+                        "ollama_llm"
+                        if (answer_draft and answer_draft.reason and "ollama" in answer_draft.reason.casefold())
+                        else (
+                            "rag_grounded"
+                            if (answer_draft and answer_draft.sources)
+                            else ("rules_template" if (answer_draft and answer_draft.answer) else "none")
+                        )
+                    )
+                )
+            )
             items.append(
                 ClassifiedLiveComment(
                     comment_id=doc.comment_id,
@@ -385,6 +440,8 @@ class AppRuntime:
                     intent=intent_val,
                     intent_source=mem_item.intent_source if mem_item else "rules",
                     intent_confidence=doc.intent_confidence,
+                    synthesis_source=inferred_synthesis,
+                    processing_ms=mem_item.processing_ms if mem_item else None,
                     lead_score=doc.lead_score if doc.lead_score is not None else 0,
                     lead_label=lead_label_val,
                     action_lane=action_lane_val,

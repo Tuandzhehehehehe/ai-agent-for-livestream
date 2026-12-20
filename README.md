@@ -26,15 +26,19 @@ flowchart TD
    - **YouTube Live Chrome Extension (`extension/`)**:
      - Thu thập bình luận thời gian thực (bao gồm Super Chat / `Paid Messages` và tin nhắn `AutoMod` trên YouTube Studio) với **2 công tắc độc lập** (`Collector` và `Auto-Reply` lưu qua `chrome.storage.local`) trên thanh player video, thanh công cụ đầu khung chat (`#livestream-ai-chat-toolbar`) và Popup (`popup.html`).
      - Tự động tách câu trả lời dài theo ranh giới từng món (`; `) thành nhiều tin nhắn liên tiếp (`[1/N]`, `[2/N]`...) phù hợp giới hạn 200 ký tự của YouTube Live Chat, kèm chống vòng lặp tự trả lời (`Anti-Echo Loop`) và tuân thủ tuyệt đối luồng `silent_drop`.
-   - **Operator Console & Hệ thống Báo cáo chuẩn TPos (`backend/dashboard.html`, `frontend/`)**:
-     - Giao diện React 18 tại `/dashboard` (tích hợp fallback runtime offline, không phụ thuộc CDN) gồm 2 phân khu: **Vận hành Live** (bình luận, thread, đơn hàng, Multi-Agent, Vector RAG, DB overview) và **Báo cáo chuẩn TPos (5 Phân hệ)** với biểu đồ SVG Cột+Đường, Donut, Xuất–Nhập–Tồn, CRM Bom hàng, xuất CSV UTF-8 BOM & In A4 PDF (`/reports/print`).
+   - **Operator Console & Hệ thống Báo cáo chuẩn TPos (`backend/dashboard.html`)**:
+     - Giao diện Vanilla HTML/JS thuần tại `/dashboard` (không phụ thuộc React/Node.js/CDN) gồm 2 phân khu: **Vận hành Live** (bình luận hiển thị rõ badge nguồn xử lý Hybrid AI `⚡ Rules` / `🤖 Local ML (conf)` / `🧠 Ollama LLM` / `📚 RAG Grounded` / `🛒 Order Engine` kèm độ trễ `⏱ ms`, thread, đơn hàng, Multi-Agent, Vector RAG, DB overview) và **Báo cáo chuẩn TPos (5 Phân hệ)** với biểu đồ SVG Cột+Đường, Donut, Xuất–Nhập–Tồn, CRM Bom hàng, xuất CSV UTF-8 BOM & In A4 PDF (`/reports/print`).
    - **Form Xác nhận Đơn hàng Khách hàng (`backend/order_confirm_form.html`)**:
-     - Trang `/confirm/{order_id}?token=...` ký bảo mật HMAC-SHA256, khóa cố định **Mã đơn + Tên sản phẩm** (và khóa số lượng nếu khách đã nêu rõ trên live), tự tính lại Freeship (`>= $30.00`), hỗ trợ **xác thực chủ kênh YouTube OAuth (`GOOGLE_OAUTH_CLIENT_ID`, `youtube.readonly`)** chống mạo danh (`403` nếu sai chủ kênh), **khóa vĩnh viễn sau 1 lần xác nhận** (`409` + che PII), đổi địa chỉ qua `?mode=change_address` bắt buộc nhập đúng SĐT cũ (`previous_phone`) và rate-limit chống dò theo IP.
+     - Trang `/confirm/{order_id}?token=...` ký bảo mật HMAC-SHA256, khóa cố định **Mã đơn + Tên sản phẩm** (và **ẩn hoàn toàn trường số lượng** nếu khách đã nêu rõ số lượng trên live chat, đồng thời vẫn khóa cứng `409 quantity_locked` ở backend), tự tính lại Freeship (`>= $30.00`).
+     - **Chống mạo danh tuyệt đối (không cho phép khách tự nhập `@handle`):**
+       - Khi cấu hình `GOOGLE_OAUTH_CLIENT_ID`: bắt buộc **xác thực chủ kênh YouTube OAuth (`youtube.readonly`)** đối chiếu trực tiếp từ Google API (`403` nếu sai chủ kênh).
+       - Khi chưa cấu hình OAuth (mặc định zero-config): dùng **Live Chat OTP Challenge** (`POST /api/orders/{order_id}/verification-challenge` sinh mã `XN-xxxx` gắn với `challenge_secret` chỉ lưu trên trình duyệt người mở form; backend chỉ xác thực khi **đúng tài khoản YouTube đã đặt đơn** bình luận mã đó trên live chat).
+     - **Khóa vĩnh viễn sau 1 lần xác nhận** (`409` + che PII), đổi địa chỉ qua `?mode=change_address` bắt buộc xác thực chính chủ + nhập đúng SĐT cũ (`previous_phone`), kèm rate-limit chống dò theo IP.
 
 2. **Tầng 2 — Tầng API & Điều phối Ứng dụng (API Gateway & Application Layer)**
    - **FastAPI Entrypoint (`backend/main.py`) & 4 Modular Routers (`backend/routes/`)**:
      - `backend/routes/comments.py`: Tiếp nhận comment (`POST /api/plugin/comments`), truy vấn danh sách, ghi chú thread nội bộ (`/thread`) và thống kê `/api/plugin/summary`.
-     - `backend/routes/orders.py`: Danh sách đơn, cập nhật trạng thái/hoàn kho (`/api/store/orders/{order_id}/status`), tra cứu & xác nhận form `/confirm` (kèm HMAC token, YouTube OAuth & rate-limit IP), cấu hình URL public (`/api/settings/form-url`) và hết hạn đơn giữ hàng (`/api/orders/expire-pending`).
+     - `backend/routes/orders.py`: Danh sách đơn, cập nhật trạng thái/hoàn kho (`/api/store/orders/{order_id}/status`), tra cứu, tạo/kiểm tra Live Chat OTP Challenge (`/verification-challenge`, `/verification-status`) & xác nhận form `/confirm` (kèm HMAC token, YouTube OAuth/Live Chat OTP & rate-limit IP), cấu hình URL public (`/api/settings/form-url`) và hết hạn đơn giữ hàng (`/api/orders/expire-pending`).
      - `backend/routes/reports.py`: Báo cáo tổng hợp TPos (`GET /api/reports/tpos/overview`), 3 API tải CSV UTF-8 BOM (`cod-orders.csv`, `product-revenue.csv`, `inventory-ledger.csv`) và trang in A4 (`GET /reports/print`).
      - `backend/routes/store_and_agent.py`: Phục vụ giao diện HTML, `/health`, Multi-Agent (`/api/agent/*`), Vector RAG (`/api/agent/rag/search`), sản phẩm (`/api/store/products`), seed và `/api/database/overview`.
    - **Runtime, Schemas & Guardrails**: `backend/runtime.py` (`AppRuntime`, quản lý vòng đời DB + vòng lặp nền tự hủy đơn treo), `backend/schemas.py` (Pydantic v2 contracts & ngưỡng cấu hình) và `backend/chat_safety.py` (rate limiting & content moderation).
@@ -75,8 +79,7 @@ flowchart TD
    - Lưu `default_phone`, `default_shipping_address`, `default_email` vào hồ sơ khách hàng (`customers`) ngay sau lần xác nhận đầu tiên qua `/confirm`, đối thoại chat hoặc webhook.
    - Từ lần mua thứ 2 trở đi (trong cùng buổi live hoặc các buổi live sau), khách chỉ cần bình luận `"chốt 1 đèn bàn"` → hệ thống tự tra DB, tạo đơn mới riêng biệt ở trạng thái `confirmed / cod` và báo rõ *"Đã chốt thẳng đơn COD #ORD-LIVE-xxxx ... theo SĐT \*\*\*678 & địa chỉ cũ!"*.
 2. **Tầng 2 — Khách mới: Giảm thao tác xuống 1–2 chạm**:
-   - **Autofill trình duyệt & `localStorage` trên `/confirm`**: [order_confirm_form.html](backend/order_confirm_form.html) chuẩn hóa `autocomplete="email"`, `autocomplete="name"`, `autocomplete="tel"`, `autocomplete="street-address"` và lưu `localStorage` (`ls_confirm_buyer_profile_v1`) để tự điền chỉ bằng 1 chạm trên Chrome/Safari di động.
-   - **QR Code cố định gắn OBS Overlay (`GET /obs-qr` & `GET /api/orders/qr.svg`)**: Bộ sinh mã QR SVG offline ([qr_generator.py](backend/qr_generator.py)) hiển thị ngay trên Dashboard và trang `/obs-qr` để ghim lên góc màn hình Live, giúp người xem trên TV/PC quét điện thoại xác nhận tức thì.
+   - **Autofill trình duyệt & `localStorage` trên `/confirm`**: [order_confirm_form.html](backend/order_confirm_form.html) chuẩn hóa `autocomplete="name"`, `autocomplete="tel"`, `autocomplete="street-address"`, ẩn trường số lượng nếu đã chốt trên live chat và lưu `localStorage` (`ls_confirm_buyer_profile_v1`) để tự điền chỉ bằng 1 chạm trên Chrome/Safari di động.
    - **Tự động dồn đơn kiểu TPos (Order Merging)**: Nếu cùng `@handle` chốt thêm sản phẩm trong cùng phiên live (`ORDER_MERGE_WINDOW_HOURS = 4` giờ, chưa khóa form/chưa giao), hệ thống gộp vào 1 đơn chung, trừ đúng tồn kho phát sinh và tự tính lại Freeship (`>= $30.00`).
    - **Tự động hủy đơn treo quá hạn (Auto-Expiry)**: Tác vụ nền (mặc định 20 phút, `ORDER_PENDING_EXPIRY_MINUTES` hoặc `POST /api/orders/expire-pending`) tự hủy đơn `pending` chưa điền SĐT/địa chỉ và hoàn tồn kho về kho.
 3. **Tầng 3 — Tối ưu thị trường Việt Nam: Zalo OA / Zalo Mini App**:
@@ -120,18 +123,16 @@ backend/
   order_service.py        # Closed-loop order lifecycle, merging, /confirm, returning buyers, expiry
   reporting_service.py    # TPos 5-module reporting aggregation & CRM Bom-hang risk scoring
   reporting_exports.py    # UTF-8 BOM CSV exporters & A4 printable HTML/PDF renderer
-  qr_generator.py         # Zero-dependency pure-Python ISO 18004 QR Code SVG generator (/api/orders/qr.svg)
   routes/                 # FastAPI routers: comments.py, orders.py, reports.py, store_and_agent.py
   chat_safety.py          # Viewer rate limiter & content moderation
   local_model.py          # Local TF-IDF + LogisticRegression bilingual intent classifier
   ollama_provider.py      # Optional local Ollama LLM client
-  dashboard.html          # React 18 Operator Console & TPos 5-Module Reporting UI (/dashboard)
+  dashboard.html          # Zero-dependency Vanilla JS Operator Console & TPos 5-Module Reporting UI (/dashboard)
   order_confirm_form.html # Locked customer confirmation form UI (/confirm/{order_id})
   e2e_verification.py     # End-to-end & 300-comment long-session verification runner
   database/               # MongoDB/Redis managers, embedded disk-persistent engine, 13 models, seed, facade
   repositories/           # Multi-tenant repositories (base, tenant, catalog, livestream)
   infrastructure/         # Redis operational cache, key patterns, Redis Streams
-frontend/                 # Next.js / React 18 Operator Dashboard application
 extension/                # Chrome Extension YouTube Live (Watch page, Popout Chat, Studio toolbar & Popup)
 tests/                    # 15 automated end-to-end tests in test_e2e_livestream_pipeline.py
 docs/                     # Kiến trúc, hợp đồng tích hợp, hướng dẫn DB, Google Form script & báo cáo
@@ -185,15 +186,8 @@ Khi khởi động, `backend.main` tự động kết nối MongoDB/Redis, khở
 python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
-- Mở **`http://127.0.0.1:8000/dashboard`** để theo dõi bình luận/đơn hàng thời gian thực, xem tab **Báo cáo chuẩn TPos (5 Phân hệ)** và lấy mã QR.
-- Mở **`http://127.0.0.1:8000/obs-qr`** làm **OBS Browser Source** để ghim mã QR xác nhận đơn cố định trên góc màn hình Livestream.
-- Để khách hàng ngoài mạng truy cập được link form `/confirm/{order_id}`, chạy **Cloudflare Quick Tunnel** (`cloudflared tunnel --url http://127.0.0.1:8000`) và cập nhật URL công khai vào ô **Form URL Settings** trên Dashboard (hoặc `POST /api/settings/form-url`).
-- (Tùy chọn) Chạy thêm ứng dụng Next.js tại thư mục `frontend/`:
-  ```powershell
-  cd frontend
-  npm install
-  npm run dev
-  ```
+- Mở **`http://127.0.0.1:8000/dashboard`** để theo dõi bình luận/đơn hàng thời gian thực (có badge nguồn Hybrid AI & độ trễ) và xem tab **Báo cáo chuẩn TPos (5 Phân hệ)**.
+- Để khách hàng ngoài mạng truy cập được link form `/confirm/{order_id}`, chạy **Cloudflare Quick Tunnel** (`cloudflared tunnel --url http://127.0.0.1:8000`) và cập nhật URL công khai vào ô **Form URL Settings** trên Dashboard (hoặc `POST /api/settings/form-url`). Các route quản trị (`/dashboard`, `/api/store/*`, `/api/reports/*`...) tự động chặn truy cập ngoài `localhost` (`403`) trừ khi có header `X-Operator-Key` khớp `OPERATOR_API_KEY`.
 
 ### 3. Cấu hình Hybrid Ollama Local LLM (Khuyến nghị khi có GPU/RAM)
 

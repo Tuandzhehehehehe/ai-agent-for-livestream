@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "YouTube Live AI Assistant (React)",
+  "name": "YouTube Live AI Assistant",
   "version": "2.0.0",
-  "description": "React Chrome Extension thu thap binh luan, tu dong tra loi & len don hang YouTube Live ve AI Backend.",
+  "description": "Chrome Extension thu thap binh luan, tu dong tra loi & len don hang YouTube Live ve AI Backend.",
   "permissions": [
     "storage",
     "tabs"
@@ -13,7 +13,7 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Livestream AI Assistant (React)"
+    "default_title": "Livestream AI Assistant"
   },
   "background": {
     "service_worker": "src/background/service_worker.js",

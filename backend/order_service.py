@@ -8,6 +8,8 @@ import hmac
 import json
 import logging
 import re
+import secrets
+import time
 from typing import TYPE_CHECKING, Any, Literal
 import urllib.error
 import urllib.request
@@ -45,6 +47,7 @@ from backend.schemas import (
     LiveCommentPayload,
     OrderConfirmFormRequest,
     OrderUpdateStatusRequest,
+    ProfileUpdateRequest,
 )
 
 if TYPE_CHECKING:
@@ -54,6 +57,8 @@ logger = logging.getLogger(__name__)
 
 _FREESHIP_THRESHOLD = 30.0
 _STANDARD_SHIPPING_FEE = 4.99
+_CHALLENGE_TTL_SECONDS = 600
+_CHALLENGE_CODE_PATTERN = re.compile(r"\b(XN-\d{4})\b", re.IGNORECASE)
 _LOCKED_ORDER_STATUSES = frozenset(
     {
         "cancelled",
@@ -86,6 +91,16 @@ def is_order_locked_for_confirm(order_doc: OrderDocument) -> bool:
         if not order_needs_shipping_info(order_doc) or "[confirmed_via:" in (order_doc.notes or ""):
             return True
     return False
+
+
+def detect_order_language(order_doc: OrderDocument) -> Literal["vi", "en"]:
+    """Determine order language ('vi' or 'en') using the same is_vietnamese_text system as live chat."""
+    notes = order_doc.notes or ""
+    if "[lang:vi]" in notes:
+        return "vi"
+    if "[lang:en]" in notes:
+        return "en"
+    return "vi" if is_vietnamese_text(notes) else "en"
 
 
 def _extract_locked_qty_product_ids(notes: str | None) -> set[str]:
@@ -135,6 +150,339 @@ def mask_shipping_info(raw: str) -> str:
 
 def normalize_account_key(val: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (val or "").strip().lstrip("@").casefold())
+
+
+def _prune_expired_challenges(rt: AppRuntime) -> None:
+    now = time.time()
+    expired = [
+        secret
+        for secret, rec in rt.order_verification_challenges.items()
+        if rec.get("used") or float(rec.get("expires_at", 0.0)) <= now
+    ]
+    for secret in expired:
+        rt.order_verification_challenges.pop(secret, None)
+
+
+def create_order_verification_challenge(
+    rt: AppRuntime,
+    order_doc: OrderDocument,
+) -> dict[str, Any]:
+    """Create a one-time live-chat OTP challenge bound to a secret browser token."""
+    _prune_expired_challenges(rt)
+    active_codes = {
+        str(rec.get("code", "")).upper()
+        for rec in rt.order_verification_challenges.values()
+        if not rec.get("used")
+    }
+    code = ""
+    for _ in range(30):
+        candidate = f"XN-{secrets.randbelow(9000) + 1000}"
+        if candidate not in active_codes:
+            code = candidate
+            break
+    if not code:
+        code = f"XN-{secrets.randbelow(9000) + 1000}"
+
+    challenge_secret = secrets.token_urlsafe(24)
+    expected_keys = {
+        k
+        for k in (
+            normalize_account_key(order_doc.customer_handle),
+            normalize_account_key(order_doc.customer_name),
+        )
+        if k
+    }
+    rt.order_verification_challenges[challenge_secret] = {
+        "order_id": order_doc.order_id,
+        "code": code,
+        "expected_keys": expected_keys,
+        "expires_at": time.time() + _CHALLENGE_TTL_SECONDS,
+        "verified": False,
+        "verified_by": None,
+        "used": False,
+    }
+    return {
+        "order_id": order_doc.order_id,
+        "code": code,
+        "challenge_secret": challenge_secret,
+        "expires_in_seconds": _CHALLENGE_TTL_SECONDS,
+        "verified": False,
+    }
+
+
+def get_order_verification_status(
+    rt: AppRuntime,
+    order_id: str,
+    challenge_secret: str,
+) -> dict[str, Any]:
+    """Return whether a browser's live-chat OTP challenge has been verified by the real owner."""
+    _prune_expired_challenges(rt)
+    rec = rt.order_verification_challenges.get((challenge_secret or "").strip())
+    if (
+        rec is None
+        or rec.get("order_id") != order_id
+        or rec.get("used")
+        or float(rec.get("expires_at", 0.0)) <= time.time()
+    ):
+        return {"valid": False, "verified": False}
+    verified_by = rec.get("verified_by")
+    return {
+        "valid": True,
+        "verified": bool(rec.get("verified")),
+        "verified_by": mask_handle(str(verified_by)) if verified_by else None,
+        "code": str(rec.get("code") or ""),
+    }
+
+
+def verify_live_chat_challenge_comment(
+    rt: AppRuntime,
+    sender: str,
+    text: str,
+) -> str | None:
+    """Verify an active order OTP challenge when the real YouTube account comments the code."""
+    matches = _CHALLENGE_CODE_PATTERN.findall(text or "")
+    if not matches:
+        return None
+    sender_key = normalize_account_key(sender)
+    if not sender_key:
+        return None
+    _prune_expired_challenges(rt)
+    matched_codes = {m.upper() for m in matches}
+    now = time.time()
+    for rec in rt.order_verification_challenges.values():
+        if rec.get("used") or rec.get("verified") or float(rec.get("expires_at", 0.0)) <= now:
+            continue
+        if str(rec.get("code", "")).upper() not in matched_codes:
+            continue
+        expected_keys = rec.get("expected_keys") or set()
+        if sender_key in expected_keys:
+            rec["verified"] = True
+            rec["verified_by"] = (sender or "").strip()
+            return str(rec.get("order_id") or rec.get("profile_key") or "verified")
+    return None
+
+
+def create_profile_verification_challenge(
+    rt: AppRuntime,
+    handle: str,
+) -> dict[str, Any]:
+    """Create a one-time live-chat OTP challenge for updating a customer's default shipping profile."""
+    _prune_expired_challenges(rt)
+    active_codes = {
+        str(rec.get("code", "")).upper()
+        for rec in rt.order_verification_challenges.values()
+        if not rec.get("used")
+    }
+    code = ""
+    for _ in range(30):
+        candidate = f"XN-{secrets.randbelow(9000) + 1000}"
+        if candidate not in active_codes:
+            code = candidate
+            break
+    if not code:
+        code = f"XN-{secrets.randbelow(9000) + 1000}"
+
+    challenge_secret = secrets.token_urlsafe(24)
+    profile_key = normalize_account_key(handle)
+    rt.order_verification_challenges[challenge_secret] = {
+        "target_type": "profile",
+        "profile_key": profile_key,
+        "code": code,
+        "expected_keys": {profile_key} if profile_key else set(),
+        "expires_at": time.time() + _CHALLENGE_TTL_SECONDS,
+        "verified": False,
+        "verified_by": None,
+        "used": False,
+    }
+    return {
+        "handle": mask_handle(handle),
+        "code": code,
+        "challenge_secret": challenge_secret,
+        "expires_in_seconds": _CHALLENGE_TTL_SECONDS,
+        "verified": False,
+    }
+
+
+def get_profile_verification_status(
+    rt: AppRuntime,
+    handle: str,
+    challenge_secret: str,
+) -> dict[str, Any]:
+    """Return whether a browser's profile live-chat OTP challenge has been verified."""
+    _prune_expired_challenges(rt)
+    profile_key = normalize_account_key(handle)
+    rec = rt.order_verification_challenges.get((challenge_secret or "").strip())
+    if (
+        rec is None
+        or rec.get("target_type") != "profile"
+        or rec.get("profile_key") != profile_key
+        or rec.get("used")
+        or float(rec.get("expires_at", 0.0)) <= time.time()
+    ):
+        return {"valid": False, "verified": False}
+    verified_by = rec.get("verified_by")
+    return {
+        "valid": True,
+        "verified": bool(rec.get("verified")),
+        "verified_by": mask_handle(str(verified_by)) if verified_by else None,
+        "code": str(rec.get("code") or ""),
+    }
+
+
+async def get_public_profile_summary(
+    rt: AppRuntime,
+    handle: str,
+) -> dict[str, Any]:
+    """Return masked customer shipping profile summary for the standalone /profile form."""
+    clean_handle = (handle or "").strip()
+    clean_name = clean_handle.lstrip("@").strip() or "Viewer"
+    customer_id = to_safe_id(f"cust-{clean_name.lower()}")
+    saved_phone, saved_addr, _ = await get_customer_saved_shipping(rt, customer_id, clean_handle)
+    has_saved = bool(saved_phone and saved_addr)
+    masked_current = (
+        mask_shipping_info(f"{saved_addr} (Phone: {saved_phone})")
+        if has_saved
+        else None
+    )
+    return {
+        "customer_handle": mask_handle(clean_handle),
+        "has_saved_profile": has_saved,
+        "has_saved_phone": bool(saved_phone),
+        "current_shipping_masked": masked_current,
+    }
+
+
+async def update_customer_profile_from_form(
+    rt: AppRuntime,
+    payload: ProfileUpdateRequest,
+    *,
+    client_ip: str = "unknown",
+) -> dict[str, Any]:
+    """Securely update a customer's default shipping phone/address without touching past orders."""
+    clean_handle = (payload.handle or "").strip()
+    if not clean_handle or not rt.verify_profile_token(clean_handle, payload.profile_token):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "invalid_profile_token",
+                "message": "Link cập nhật hồ sơ không hợp lệ hoặc đã bị thay đổi.",
+            },
+        )
+
+    norm_phone = normalize_phone_digits(payload.phone)
+    digit_only_phone = re.sub(r"\D+", "", norm_phone)
+    if len(digit_only_phone) < 8 or len(digit_only_phone) > 15:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_phone",
+                "message": "Vui lòng nhập số điện thoại hợp lệ (8-15 chữ số).",
+            },
+        )
+
+    clean_addr = re.sub(r"\s+", " ", payload.shipping_address).strip(" ,;:-.")
+    if len(clean_addr) < 4:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_address",
+                "message": "Vui lòng nhập đầy đủ địa chỉ giao hàng.",
+            },
+        )
+
+    profile_key = normalize_account_key(clean_handle)
+    expected_keys = {profile_key} if profile_key else set()
+
+    def _record_auth_failure() -> None:
+        retry_after = rt.confirm_fail_limiter.consume(f"{client_ip}::profile::{profile_key}")
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "code": "too_many_failed_attempts",
+                    "message": "Bạn đã nhập sai thông tin xác thực quá nhiều lần. Vui lòng thử lại sau 5 phút.",
+                },
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    clean_name = (payload.customer_name or "").strip() or clean_handle.lstrip("@").strip() or "Viewer"
+    customer_id = to_safe_id(f"cust-{clean_handle.lstrip('@').lower()}")
+
+    async with rt.order_lock:
+        existing_phone, _, _ = await get_customer_saved_shipping(rt, customer_id, clean_handle)
+        verified_challenge: dict[str, Any] | None = None
+
+        if rt.youtube_oauth_client_id:
+            if not (payload.youtube_access_token or "").strip():
+                _record_auth_failure()
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "youtube_oauth_required",
+                        "message": "Vui lòng đăng nhập & xác thực chính chủ kênh YouTube trước khi cập nhật.",
+                    },
+                )
+            await verify_youtube_oauth_owner(payload.youtube_access_token or "", expected_keys)
+        else:
+            _prune_expired_challenges(rt)
+            secret_key = (payload.challenge_secret or "").strip()
+            rec = rt.order_verification_challenges.get(secret_key) if secret_key else None
+            if (
+                rec is None
+                or rec.get("target_type") != "profile"
+                or rec.get("profile_key") != profile_key
+                or rec.get("used")
+                or float(rec.get("expires_at", 0.0)) <= time.time()
+                or not rec.get("verified")
+            ):
+                _record_auth_failure()
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "live_chat_verification_required",
+                        "message": "Chưa xác thực chính chủ! Vui lòng bình luận mã xác thực trong Live Chat YouTube bằng đúng tài khoản của bạn.",
+                    },
+                )
+            verified_challenge = rec
+            if existing_phone:
+                existing_digits = re.sub(r"\D+", "", normalize_phone_digits(existing_phone))
+                provided_prev_digits = re.sub(
+                    r"\D+", "", normalize_phone_digits(payload.previous_phone or "")
+                )
+                if (
+                    not provided_prev_digits
+                    or not hmac.compare_digest(provided_prev_digits, existing_digits)
+                ):
+                    _record_auth_failure()
+                    raise HTTPException(
+                        status_code=403,
+                        detail={
+                            "code": "invalid_previous_phone",
+                            "message": "Số điện thoại cũ không khớp với hồ sơ đã lưu. Không thể cập nhật!",
+                        },
+                    )
+
+        await save_customer_default_shipping(
+            rt,
+            customer_id=customer_id,
+            handle=clean_handle,
+            display_name=clean_name,
+            phone=norm_phone,
+            address=clean_addr,
+            extra_tags=("livestream_buyer", "verified_buyer"),
+        )
+        if verified_challenge is not None:
+            verified_challenge["used"] = True
+
+        return {
+            "updated": True,
+            "profile": {
+                "customer_handle": clean_handle,
+                "customer_name": clean_name,
+                "phone": norm_phone,
+                "shipping_address": clean_addr,
+            },
+        }
 
 
 def _fetch_youtube_channel_identities_sync(access_token: str) -> tuple[list[str], str]:
@@ -436,17 +784,26 @@ async def find_viewer_mergeable_order(
 async def find_viewer_address_editable_order(
     rt: AppRuntime,
     handle: str,
+    *,
+    current_session_only: bool = True,
 ) -> tuple[OrderDocument | None, str | None]:
-    """Find viewer's latest order eligible for address update (pending or confirmed, including web-form confirmed).
+    """Find viewer's latest order eligible for address update in the active livestream session.
 
-    Returns (order, None) if editable, or (None, 'locked_in_fulfillment') if the latest order is already packing/shipped/delivered.
+    Returns (order, None) if editable, or (None, 'locked_in_fulfillment') if the latest order in this session is already packing/shipped/delivered.
     """
     norm_handle = handle.strip().casefold()
     candidates: list[OrderDocument] = []
     seen_ids: set[str] = set()
 
+    def _matches_scope(o: OrderDocument) -> bool:
+        if o.customer_handle.casefold() != norm_handle or o.order_id in seen_ids:
+            return False
+        if current_session_only and o.session_id != rt.session_id:
+            return False
+        return True
+
     for o in rt.live_orders:
-        if o.customer_handle.casefold() == norm_handle and o.order_id not in seen_ids:
+        if _matches_scope(o):
             candidates.append(o)
             seen_ids.add(o.order_id)
 
@@ -457,7 +814,7 @@ async def find_viewer_address_editable_order(
                 rt.tenant_ctx, customer_handle=handle, limit=20
             )
             for o in db_orders:
-                if o.customer_handle.casefold() == norm_handle and o.order_id not in seen_ids:
+                if _matches_scope(o):
                     candidates.append(o)
                     seen_ids.add(o.order_id)
         except DatabaseError:
@@ -557,10 +914,6 @@ async def _merge_items_into_order(
     merge_target.total_amount = round(
         new_sub + new_ship - float(merge_target.discount_amount or 0.0), 2
     )
-    if order_attempt.phone or order_attempt.shipping_address:
-        apply_shipping_update_to_order(
-            rt, merge_target, order_attempt.phone, order_attempt.shipping_address, comment_id
-        )
     tag_merge = f"[merged_order] [comment_id:{comment_id}]"
     if tag_merge not in (merge_target.notes or ""):
         merge_target.notes = f"{tag_merge} {merge_target.notes or ''}".strip()[:1000]
@@ -575,15 +928,6 @@ async def _merge_items_into_order(
             await rt.facade.orders.upsert_order(rt.tenant_ctx, merge_target)
         except DatabaseError as exc:
             logger.warning("Failed to persist merged order %s: %s", merge_target.order_id, exc)
-    if order_attempt.phone and order_attempt.shipping_address:
-        await save_customer_default_shipping(
-            rt,
-            customer_id=customer_id,
-            handle=clean_handle,
-            display_name=clean_name,
-            phone=order_attempt.phone,
-            address=order_attempt.shipping_address,
-        )
     return merge_target
 
 
@@ -618,31 +962,27 @@ async def _create_new_live_order(
     total_amount = round(subtotal + shipping_fee, 2)
 
     was_returning_auto_confirmed = False
-    eff_phone = order_attempt.phone
-    eff_addr = order_attempt.shipping_address
-    if not (eff_phone and eff_addr):
-        saved_phone, saved_addr, _ = await get_customer_saved_shipping(
-            rt, customer_id, clean_handle
-        )
-        if saved_phone and saved_addr:
-            eff_phone = eff_phone or saved_phone
-            eff_addr = eff_addr or saved_addr
-            was_returning_auto_confirmed = True
+    eff_phone: str | None = None
+    eff_addr: str | None = None
+    saved_phone, saved_addr, _ = await get_customer_saved_shipping(
+        rt, customer_id, clean_handle
+    )
+    if saved_phone and saved_addr:
+        eff_phone = saved_phone
+        eff_addr = saved_addr
+        was_returning_auto_confirmed = True
 
     has_shipping_details = bool(eff_phone and eff_addr)
     order_status: OrderStatus = "confirmed" if has_shipping_details else "pending"
     pay_status: PaymentStatus = "cod" if has_shipping_details else "unpaid"
     if has_shipping_details:
         ship_addr = f"{eff_addr} (Phone: {eff_phone})"
-    elif eff_addr:
-        ship_addr = f"{eff_addr} (Phone: pending)"
-    elif eff_phone:
-        ship_addr = f"Pending shipping address (Phone: {eff_phone})"
     else:
         ship_addr = "Pending customer phone & shipping address"
 
     returning_tag = "[returning_auto_confirmed] " if was_returning_auto_confirmed else ""
-    base_notes = f"{returning_tag}[comment_id:{comment_id}] Auto-order from comment: {raw_text[:200]}"
+    lang_tag = "[lang:vi] " if is_vietnamese_text(raw_text) else "[lang:en] "
+    base_notes = f"{lang_tag}{returning_tag}[comment_id:{comment_id}] Auto-order from comment: {raw_text[:200]}"
     if order_attempt.explicit_qty_product_ids:
         base_notes = _merge_locked_qty_tag(base_notes, order_attempt.explicit_qty_product_ids)
     order_doc = OrderDocument(
@@ -682,16 +1022,6 @@ async def _create_new_live_order(
             session_id=rt.session_id,
             reason=f"Auto-order from {clean_handle}",
         )
-
-    if order_attempt.phone and order_attempt.shipping_address:
-        await save_customer_default_shipping(
-            rt,
-            customer_id=customer_id,
-            handle=clean_handle,
-            display_name=clean_name,
-            phone=order_attempt.phone,
-            address=order_attempt.shipping_address,
-        )
     return order_doc, was_returning_auto_confirmed
 
 
@@ -704,7 +1034,10 @@ def _format_order_reply_text(
     was_returning_auto_confirmed: bool,
 ) -> str:
     items_desc = ", ".join(f"{it.quantity}x {it.product_name}" for it in order_doc.items)
-    confirm_url = rt.build_order_confirm_url(order_doc.order_id)
+    confirm_url = rt.build_order_confirm_url(
+        order_doc.order_id,
+        lang="vi" if is_vi else "en",
+    )
     needs_link = order_doc.status != "confirmed"
     max_items_len = 24 if (needs_link and len(confirm_url) > 45) else 46
     short_items_desc = (
@@ -888,23 +1221,7 @@ async def process_auto_order_intent(
         was_merged = False
         was_returning_auto_confirmed = False
         if existing_dup is not None:
-            order_doc = apply_shipping_update_to_order(
-                rt, existing_dup, order_attempt.phone, order_attempt.shipping_address, result.comment_id
-            )
-            if rt.facade is not None:
-                try:
-                    await rt.facade.orders.upsert_order(rt.tenant_ctx, order_doc)
-                except DatabaseError as exc:
-                    logger.warning("Failed to update duplicate order %s: %s", order_doc.order_id, exc)
-            if order_attempt.phone and order_attempt.shipping_address:
-                await save_customer_default_shipping(
-                    rt,
-                    customer_id=customer_id,
-                    handle=clean_handle,
-                    display_name=clean_name,
-                    phone=order_attempt.phone,
-                    address=order_attempt.shipping_address,
-                )
+            order_doc = existing_dup
         elif merge_target is not None:
             was_merged = True
             order_doc = await _merge_items_into_order(
@@ -998,14 +1315,20 @@ async def process_followup_shipping_comment(
     async with rt.order_lock:
         clean_handle = payload.sender.strip() or "@viewer"
         if asks_change_address:
-            latest_ord, lock_reason = await find_viewer_address_editable_order(rt, clean_handle)
+            latest_ord, lock_reason = await find_viewer_address_editable_order(
+                rt, clean_handle, current_session_only=True
+            )
             is_vi = is_vietnamese_text(payload.text)
+            profile_url = rt.build_profile_update_url(
+                clean_handle,
+                lang="vi" if is_vi else "en",
+            )
             if latest_ord is None:
                 if lock_reason == "locked_in_fulfillment":
                     locked_msg = (
-                        f"Đơn hàng gần nhất của bạn đã chuyển sang đóng gói/vận chuyển nên không thể tự đổi địa chỉ online. Vui lòng liên hệ {SUPPORT_CONTACT} để được hỗ trợ!"
+                        f"Đơn hàng gần nhất trong phiên này đã chuyển sang đóng gói/vận chuyển nên không thể tự đổi địa chỉ (liên hệ {SUPPORT_CONTACT}). Nếu muốn đổi địa chỉ mặc định cho các đơn sau, cập nhật tại: {profile_url}"
                         if is_vi
-                        else f"Your latest order is already being packed/shipped and cannot be edited online. Please contact {SUPPORT_CONTACT} for assistance."
+                        else f"Your latest order in this stream is already being packed/shipped (please contact {SUPPORT_CONTACT}). To update your default address for future orders: {profile_url}"
                     )
                     result.intent = "consequential_action"
                     result.action_lane = "policy_deflection"
@@ -1013,9 +1336,28 @@ async def process_followup_shipping_comment(
                     result.needs_human_review = False
                     result.reason = None
                     result.answer_draft = make_live_reply(locked_msg, intent="consequential_action")
+                    return
+                # No order in the current livestream session -> send standalone /profile form (never touch past-session orders!)
+                profile_msg = (
+                    f"Dạ, bạn vui lòng cập nhật SĐT & địa chỉ giao hàng mặc định tại đây: {profile_url}"
+                    if is_vi
+                    else f"Please update your default shipping phone & address here: {profile_url}"
+                )
+                result.intent = "consequential_action"
+                result.action_lane = "auto_answer"
+                result.incident_logged = False
+                result.lead_score = 88
+                result.lead_label = "warm"
+                result.needs_human_review = False
+                result.reason = None
+                result.answer_draft = make_live_reply(profile_msg, intent="consequential_action")
                 return
             url_mode = "change_address" if latest_ord.status == "confirmed" else None
-            confirm_url = rt.build_order_confirm_url(latest_ord.order_id, mode=url_mode)
+            confirm_url = rt.build_order_confirm_url(
+                latest_ord.order_id,
+                mode=url_mode,
+                lang="vi" if is_vi else "en",
+            )
             reply_msg = (
                 f"Dạ, bạn vui lòng cập nhật thông tin cho đơn #{latest_ord.order_id} tại form: {confirm_url}"
                 if is_vi
@@ -1035,71 +1377,31 @@ async def process_followup_shipping_comment(
         pending_list = await find_viewer_pending_orders(
             rt, clean_handle, include_confirmed_missing_shipping=True
         )
-        if not pending_list and asks_change_address:
-            editable_ord, _ = await find_viewer_address_editable_order(rt, clean_handle)
-            if editable_ord is not None:
-                pending_list = [editable_ord]
         if not pending_list:
             return
 
-        if maybe_standalone_addr and not follow_addr:
-            follow_addr = payload.text.strip(" ,;:-.")
-
-        target_ord = apply_shipping_update_to_order(
-            rt, pending_list[0], follow_phone, follow_addr, result.comment_id
-        )
-        if rt.facade is not None:
-            try:
-                await rt.facade.orders.upsert_order(rt.tenant_ctx, target_ord)
-            except DatabaseError as exc:
-                logger.warning(
-                    "Failed to persist follow-up shipping update for %s: %s",
-                    target_ord.order_id,
-                    exc,
-                )
-
-        if target_ord.status == "confirmed":
-            saved_p = extract_phone_number(target_ord.shipping_address or "")
-            saved_a = re.sub(
-                r"\s*\(Phone:[^)]*\)\s*$", "", target_ord.shipping_address or ""
-            ).strip()
-            if saved_p and saved_a and not saved_a.lower().startswith("pending"):
-                await save_customer_default_shipping(
-                    rt,
-                    customer_id=target_ord.customer_id or to_safe_id(f"cust-{clean_handle.lstrip('@').lower()}"),
-                    handle=clean_handle,
-                    display_name=target_ord.customer_name,
-                    phone=saved_p,
-                    address=saved_a,
-                )
-
+        # Privacy-first: NEVER accept or confirm private phone/address from public live chat;
+        # redirect the buyer to their secure /confirm form instead.
+        target_ord = pending_list[0]
         is_vi = is_vietnamese_text(payload.text) or is_vietnamese_text(target_ord.notes or "")
-        items_desc = ", ".join(f"{it.quantity}x {it.product_name}" for it in target_ord.items)
-        confirm_url = rt.build_order_confirm_url(target_ord.order_id)
+        confirm_url = rt.build_order_confirm_url(
+            target_ord.order_id,
+            lang="vi" if is_vi else "en",
+        )
         if is_vi:
-            status_note = (
-                "Đã xác nhận thông tin giao hàng COD."
-                if target_ord.status == "confirmed"
-                else f"Vui lòng bổ sung thông tin tại form: {confirm_url}"
-            )
             confirm_text = (
-                f"Đã cập nhật đơn #{target_ord.order_id} ({items_desc}, tổng ${target_ord.total_amount:.2f}). {status_note}"
+                f"Để bảo mật SĐT & địa chỉ, vui lòng không nhắn công khai trên chat. Bạn xác nhận đơn #{target_ord.order_id} tại link riêng: {confirm_url}"
             )
         else:
-            status_note = (
-                "Confirmed COD with shipping details."
-                if target_ord.status == "confirmed"
-                else f"Please complete your details via the form: {confirm_url}"
-            )
             confirm_text = (
-                f"Updated Order #{target_ord.order_id} ({items_desc}, total ${target_ord.total_amount:.2f}). {status_note}"
+                f"For your privacy, please do not share your phone/address in public chat. Confirm Order #{target_ord.order_id} securely here: {confirm_url}"
             )
 
         result.auto_order = target_ord.model_dump(mode="json")
         result.intent = "consequential_action"
         result.action_lane = "auto_answer"
         result.incident_logged = False
-        result.lead_score = 98
+        result.lead_score = 95
         result.lead_label = "hot"
         result.needs_human_review = False
         result.reason = None
@@ -1129,6 +1431,14 @@ async def update_order_status(
             )
 
         previous_status = target_order.status
+        if previous_status == "cancelled" and payload.status != "cancelled":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "order_already_cancelled",
+                    "message": f"Đơn hàng #{safe_order_id} đã bị hủy và đã hoàn kho, không thể mở lại.",
+                },
+            )
         target_order.status = payload.status
         if payload.payment_status is not None:
             target_order.payment_status = payload.payment_status
@@ -1197,8 +1507,10 @@ async def public_order_summary(
     else:
         shipping_display = "Pending customer phone & shipping address"
 
+    order_lang = detect_order_language(order_doc)
     return {
         "order_id": order_doc.order_id,
+        "language": order_lang,
         "customer_name": (
             order_doc.customer_name
             if reveal_sensitive
@@ -1214,7 +1526,7 @@ async def public_order_summary(
         "is_locked": is_locked,
         "all_quantities_locked": bool(enriched_items) and all(it["quantity_locked"] for it in enriched_items),
         "can_change_address": order_doc.status == "confirmed" and not needs_shipping,
-        "confirm_url": rt.build_order_confirm_url(order_doc.order_id),
+        "confirm_url": rt.build_order_confirm_url(order_doc.order_id, lang=order_lang),
         "items": enriched_items,
         "subtotal": order_doc.subtotal,
         "shipping_fee": order_doc.shipping_fee,
@@ -1343,6 +1655,7 @@ async def confirm_order_from_form(
         }
 
         verified_yt_channel: str | None = None
+        verified_challenge: dict[str, Any] | None = None
         if rt.youtube_oauth_client_id:
             if not (payload.youtube_access_token or "").strip():
                 _record_auth_failure(target_order.order_id)
@@ -1357,16 +1670,25 @@ async def confirm_order_from_form(
                 payload.youtube_access_token or "", expected_keys
             )
         else:
-            provided_key = normalize_account_key(payload.verify_handle or "")
-            if not provided_key or provided_key not in expected_keys:
+            _prune_expired_challenges(rt)
+            secret_key = (payload.challenge_secret or "").strip()
+            rec = rt.order_verification_challenges.get(secret_key) if secret_key else None
+            if (
+                rec is None
+                or rec.get("order_id") != target_order.order_id
+                or rec.get("used")
+                or float(rec.get("expires_at", 0.0)) <= time.time()
+                or not rec.get("verified")
+            ):
                 _record_auth_failure(target_order.order_id)
                 raise HTTPException(
                     status_code=403,
                     detail={
-                        "code": "unauthorized_buyer_handle",
-                        "message": "Tên kênh YouTube (@handle) không khớp với tài khoản đã đặt đơn này. Chỉ chính chủ đơn hàng mới được xác nhận hoặc đổi địa chỉ!",
+                        "code": "live_chat_verification_required",
+                        "message": "Chưa xác thực chính chủ! Vui lòng bình luận mã xác thực trong Live Chat YouTube bằng đúng tài khoản đã đặt đơn (không thể tự nhập tên kênh).",
                     },
                 )
+            verified_challenge = rec
             if is_address_change:
                 existing_phone = extract_phone_number(target_order.shipping_address or "")
                 existing_digits = re.sub(r"\D+", "", normalize_phone_digits(existing_phone or ""))
@@ -1471,6 +1793,10 @@ async def confirm_order_from_form(
             note_parts.append("[address_updated]")
         if verified_yt_channel:
             note_parts.append(f"[yt_verified:{verified_yt_channel}]")
+        if verified_challenge is not None:
+            verified_challenge["used"] = True
+            verified_by = str(verified_challenge.get("verified_by") or target_order.customer_handle)
+            note_parts.append(f"[live_chat_verified:{verified_by}]")
         if payload.note and payload.note.strip():
             note_parts.append(f"Customer note: {payload.note.strip()}")
         if target_order.notes:

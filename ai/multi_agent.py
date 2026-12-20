@@ -385,13 +385,3 @@ class MultiAgentOrchestrator:
             orchestrator_backend=self._orchestrator_backend,
             vector_backend=self.vector_store.backend,
         )
-
-
-_DEFAULT_ORCHESTRATOR: MultiAgentOrchestrator | None = None
-
-
-def get_multi_agent_orchestrator() -> MultiAgentOrchestrator:
-    global _DEFAULT_ORCHESTRATOR
-    if _DEFAULT_ORCHESTRATOR is None:
-        _DEFAULT_ORCHESTRATOR = MultiAgentOrchestrator()
-    return _DEFAULT_ORCHESTRATOR

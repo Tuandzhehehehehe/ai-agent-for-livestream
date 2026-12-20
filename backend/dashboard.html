@@ -3,9 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Livestream AI Multi-Agent & RAG Console (React 18)</title>
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <title>Livestream AI Multi-Agent &amp; RAG Console</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -23,6 +21,10 @@
     .badge.hot { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
     .badge.warm { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
     .badge.review { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .badge.ml { background: rgba(139, 92, 246, 0.24); color: #c4b5fd; }
+    .badge.llm { background: rgba(236, 72, 153, 0.24); color: #f9a8d4; }
+    .badge.rag { background: rgba(6, 182, 212, 0.22); color: #67e8f9; }
+    .badge.muted { background: #1e293b; color: #94a3b8; border: 1px solid #334155; }
     input, select { padding: 8px 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 13px; }
     input { flex: 1; }
     button { padding: 8px 16px; border-radius: 8px; border: 0; background: #7c3aed; color: #fff; font-weight: 600; cursor: pointer; }
@@ -50,11 +52,8 @@
   </div>
   <script>
     (function () {
-      // Built-in offline fallback runtime if CDN (unpkg.com) is unreachable during demo
-      function ensureReactRuntime() {
-        if (window.React && window.ReactDOM && window.ReactDOM.createRoot) {
-          return { React: window.React, ReactDOM: window.ReactDOM, mode: 'react18-cdn' };
-        }
+      // Zero-dependency lightweight Vanilla JS virtual-DOM runtime (no React / CDN required)
+      function createUiRuntime() {
         let hooks = [];
         let hookCursor = 0;
         let rootComponent = null;
@@ -107,56 +106,63 @@
 
         function rerender() {
           if (!rootContainer || !rootComponent) return;
+          const active = document.activeElement;
+          const activeTag = active && rootContainer.contains(active) ? active.tagName : null;
+          const activePlaceholder = activeTag ? active.getAttribute('placeholder') : null;
+          const selStart = activeTag === 'INPUT' ? active.selectionStart : null;
+          const selEnd = activeTag === 'INPUT' ? active.selectionEnd : null;
+
           hookCursor = 0;
           const tree = createDomNode(rootComponent());
           rootContainer.replaceChildren(tree);
-        }
 
-        const LocalReact = {
-          createElement(type, props, ...children) {
-            return { type, props: Object.assign({}, props || {}, { children }) };
-          },
-          useState(initial) {
-            const idx = hookCursor++;
-            if (!(idx in hooks)) hooks[idx] = initial;
-            const setState = (next) => {
-              hooks[idx] = typeof next === 'function' ? next(hooks[idx]) : next;
-              rerender();
-            };
-            return [hooks[idx], setState];
-          },
-          useEffect(fn, deps) {
-            const idx = hookCursor++;
-            const prev = hooks[idx];
-            const changed = !prev || !deps || deps.some((d, i) => d !== prev.deps[i]);
-            if (changed) {
-              hooks[idx] = { deps };
-              setTimeout(() => fn(), 0);
+          if (activeTag && activePlaceholder) {
+            const nextEl = rootContainer.querySelector(
+              activeTag.toLowerCase() + '[placeholder="' + activePlaceholder.replace(/"/g, '\\"') + '"]'
+            );
+            if (nextEl) {
+              nextEl.focus();
+              if (selStart != null && typeof nextEl.setSelectionRange === 'function') {
+                try { nextEl.setSelectionRange(selStart, selEnd); } catch (_) {}
+              }
             }
           }
-        };
+        }
 
-        const LocalReactDOM = {
-          createRoot(container) {
-            rootContainer = container;
-            return {
-              render(vnode) {
-                rootComponent = () => vnode;
-                rerender();
-              }
-            };
+        function h(type, props, ...children) {
+          return { type, props: Object.assign({}, props || {}, { children }) };
+        }
+
+        function useState(initial) {
+          const idx = hookCursor++;
+          if (!(idx in hooks)) hooks[idx] = initial;
+          const setState = (next) => {
+            hooks[idx] = typeof next === 'function' ? next(hooks[idx]) : next;
+            rerender();
+          };
+          return [hooks[idx], setState];
+        }
+
+        function useEffect(fn, deps) {
+          const idx = hookCursor++;
+          const prev = hooks[idx];
+          const changed = !prev || !deps || deps.some((d, i) => d !== prev.deps[i]);
+          if (changed) {
+            hooks[idx] = { deps };
+            setTimeout(() => fn(), 0);
           }
-        };
+        }
 
-        return { React: LocalReact, ReactDOM: LocalReactDOM, mode: 'local-offline-engine' };
+        function mount(container, vnode) {
+          rootContainer = container;
+          rootComponent = () => vnode;
+          rerender();
+        }
+
+        return { h, useState, useEffect, mount };
       }
 
-      const runtime = ensureReactRuntime();
-      const React = runtime.React;
-      const ReactDOM = runtime.ReactDOM;
-      const h = React.createElement;
-      const useState = React.useState;
-      const useEffect = React.useEffect;
+      const { h, useState, useEffect, mount } = createUiRuntime();
 
       function HeaderBar(props) {
         const health = props.health;
@@ -173,7 +179,7 @@
               'Intent Model: ' +
                 (health?.ai_model || 'tfidf-char-logreg-v1') +
                 ' (' +
-                (health?.training_examples || 260) +
+                (health?.training_examples || 650) +
                 ' train) • Orchestrator: ' +
                 (health?.orchestrator_backend || 'langgraph') +
                 ' • Vector RAG: ' +
@@ -1496,8 +1502,41 @@
                   h('strong', null, c.sender),
                   h(
                     'div',
-                    { style: { display: 'flex', gap: 6 } },
+                    { style: { display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' } },
                     h('span', { className: 'badge' }, c.intent),
+                    h(
+                      'span',
+                      { className: 'badge ' + (c.intent_source === 'local_model' ? 'ml' : 'muted') },
+                      c.intent_source === 'local_model'
+                        ? '🤖 Local ML' + (c.intent_confidence != null ? ' (' + Number(c.intent_confidence).toFixed(2) + ')' : '')
+                        : '⚡ Rules'
+                    ),
+                    c.synthesis_source && c.synthesis_source !== 'none'
+                      ? h(
+                          'span',
+                          {
+                            className:
+                              'badge ' +
+                              (c.synthesis_source === 'ollama_llm'
+                                ? 'llm'
+                                : c.synthesis_source === 'rag_grounded'
+                                  ? 'rag'
+                                  : c.synthesis_source === 'order_engine'
+                                    ? 'hot'
+                                    : 'muted')
+                          },
+                          c.synthesis_source === 'ollama_llm'
+                            ? '🧠 Ollama LLM'
+                            : c.synthesis_source === 'rag_grounded'
+                              ? '📚 RAG Grounded'
+                              : c.synthesis_source === 'order_engine'
+                                ? '🛒 Order Engine'
+                                : '📝 Template'
+                        )
+                      : null,
+                    c.processing_ms != null
+                      ? h('span', { className: 'badge muted' }, '⏱ ' + Number(c.processing_ms).toFixed(1) + 'ms')
+                      : null,
                     h('span', { className: 'badge ' + c.lead_label }, 'Lead: ' + c.lead_label + ' (' + c.lead_score + ')'),
                     c.auto_order
                       ? h(
@@ -1550,7 +1589,7 @@
         );
       }
 
-      ReactDOM.createRoot(document.getElementById('root')).render(h(DashboardApp));
+      mount(document.getElementById('root'), h(DashboardApp));
     })();
   </script>
 </body>
