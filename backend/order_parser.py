@@ -43,11 +43,40 @@ COMPLIMENT_ONLY_PATTERN = re.compile(
     r"\b(?:đẹp\s+quá|dep\s+qua|xịn\s+ghê|xin\s+ghe|xịn\s+quá|xin\s+qua|xinh\s+quá|xinh\s+qua|dễ\s+thương|de\s+thuong|ưng\s+quá|ung\s+qua|thích\s+quá|thich\s+qua|tuyệt\s+vời|tuyet\s+voi|nhìn\s+(?:đẹp|xịn|xinh|sang|ưng)|nhin\s+(?:dep|xin|xinh|sang|ung)|looks?\s+(?:so\s+)?(?:good|great|nice|awesome|pretty|cool)|love\s+this|so\s+(?:pretty|cute|nice))\b",
     re.IGNORECASE,
 )
-VIETNAMESE_CHAR_PATTERN = re.compile(
-    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]"
-    r"|\b(?:giá\s+bao\s+nhiêu|gia\s+bao\s+nhieu|bao\s+nhiêu\s+tiền|bao\s+nhieu\s+tien|còn\s+hàng|con\s+hang|hết\s+hàng|het\s+hang|phí\s+ship|phi\s+ship|tiền\s+ship|tien\s+ship|giao\s+hàng|giao\s+hang|đổi\s+trả|doi\s+tra|trả\s+hàng|tra\s+hang|đổi\s+hàng|doi\s+hang|hoàn\s+trả|hoan\s+tra|chính\s+sách|chinh\s+sach|của\s+shop|cua\s+shop|được\s+không|duoc\s+khong|duoc\s+ko|bảo\s+hành|bao\s+hanh|khuyến\s+mãi|khuyen\s+mai|thu\s+hộ|thu\s+ho|chốt\s+đơn|chot\s+don|lên\s+đơn|len\s+don|shop\s+ơi|shop\s+oi|chot\s+\d|dat\s+\d|lay\s+\d|mua\s+\d|cho\s+(?:em|minh|anh|chi)\s+\d|den\s+ban|coc\s+su|ly\s+su|quat\s+cam\s+tay|binh\s+giu\s+nhiet|tui\s+tote|am\s+dun|khan\s+len|khan\s+choang|cu\s+sac|sac\s+usb|son\s+moi|son\s+li|mic\s+khong\s+day|bot\s+matcha|dia\s+chi|sđt|sdt)\b",
+_VIETNAMESE_DIACRITIC_PATTERN = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
     re.IGNORECASE,
 )
+VIETNAMESE_CHAR_PATTERN = _VIETNAMESE_DIACRITIC_PATTERN
+
+_VI_STRONG_WORDS: frozenset[str] = frozenset({
+    "khong", "duoc", "nhung", "nguoi", "muon", "nhieu", "chot", "giao", "hoan",
+    "chinh", "sach", "thong", "khuyen", "sdt", "nhanh", "thich", "truoc", "duoi",
+    "ngoai", "nhau", "cung", "phai", "ngay", "thang", "tuan", "chiec", "gium",
+    "giup", "kiem", "chua", "dang", "xong", "hinh", "nhin", "chac", "biet", "hieu",
+    "thay", "luon", "nua", "vay", "nhe", "nhi", "voi", "cua", "minh", "toi", "tui",
+    "mua", "gia", "tien", "doi", "hanh", "chao", "diachi", "dienthoai", "sanpham",
+    "baonhieu", "conhang", "hethang", "doitra", "baohanh",
+})
+_VI_SOFT_WORDS: frozenset[str] = frozenset({
+    "cho", "dat", "lay", "ban", "con", "het", "hang", "phi", "tra", "bao", "em",
+    "anh", "chi", "ko", "dc", "kh", "gi", "nao", "sao", "cai", "nay", "kia", "do",
+    "day", "dau", "co", "khac", "mau", "loai", "mon", "don", "san", "pham", "dia",
+    "tu", "van", "tin", "may", "mot", "hai", "ba", "bon", "nam", "sau", "bay",
+    "tam", "chin", "muoi", "den", "quat", "coc", "binh", "tui", "am", "khan",
+    "sac", "son", "bot", "dep", "tot", "xin", "cam", "nha", "oi", "sp", "them",
+    "tat", "ca", "dung", "lau", "ship",
+})
+_EN_STOPWORDS: frozenset[str] = frozenset({
+    "the", "is", "are", "was", "were", "what", "how", "where", "when", "which",
+    "who", "why", "does", "do", "did", "can", "could", "would", "should", "will",
+    "this", "that", "these", "those", "have", "has", "had", "my", "your", "our",
+    "their", "you", "we", "they", "please", "thank", "thanks", "want", "need",
+    "like", "buy", "order", "price", "stock", "available", "shipping", "delivery",
+    "return", "refund", "address", "change", "update", "much", "many", "sell",
+    "products", "product", "items", "item", "about", "more", "info", "information",
+    "details", "for", "with", "from",
+})
 ORDER_ACTION_PATTERN = re.compile(
     r"\b(?:buy|purchase|checkout|book|order|place\s+an?\s+order|i\s+want\s+to\s+(?:buy|order)|i'?d\s+like\s+to\s+(?:buy|order)|i'?ll\s+take|i\s+will\s+take|chốt|chot|chốt\s+đơn|chot\s+don|lên\s+đơn|len\s+don|mua|đặt|dat|đặt\s+hàng|dat\s+hang|lấy|lay|cho\s+(?:em|mình|minh|anh|chị|chi|tôi|toi|shop)\s+(?:mua|đặt|dat|lấy|lay|chốt|chot|\d+|một|mot|hai|ba|bốn|bon|năm|nam))\b",
     re.IGNORECASE,
@@ -75,8 +104,17 @@ _BUY_ALL_PATTERN = re.compile(
     r"\b(?:tất\s+cả|tat\s+ca|toàn\s+bộ|toan\s+bo|hết\s+luôn|het\s+luon|(?:mua|chốt|chot|đặt|dat|lấy|lay)\s+hết|(?:mua|chot|dat|lay)\s+het|all\s+(?:of\s+)?(?:the\s+|remaining\s+)?|buy\s+all|take\s+all|order\s+all|everything\s+left|all\s+remaining)\b",
     re.IGNORECASE,
 )
+# NOTE (interim workaround): Expanding _INFO_INQUIRY_PATTERN is a temporary regex hack
+# to reduce false-positive orders on inquiry comments containing buy verbs (e.g. "mua ... co freeship ko").
+# Regex rules cannot exhaustively cover natural-language ambiguity; an LLM-based intent
+# disambiguation layer is needed for a proper root-cause solution.
 _INFO_INQUIRY_PATTERN = re.compile(
-    r"\b(?:how\s+much|what\s+is|what\s+are|how\s+long|when\s+will|where\s+is|is\s+it\s+in\s+stock|in\s+stock\s*\?|do\s+you\s+have\s+any|giá\s+bao\s+nhiêu|gia\s+bao\s+nhieu|bao\s+nhiêu\s+tiền|bao\s+nhieu\s+tien|giá\s+sao|gia\s+sao|còn\s+hàng\s+không|con\s+hang\s+khong|còn\s+không|con\s+khong|hết\s+hàng\s+chưa|het\s+hang\s+chua|phí\s+ship|phi\s+ship|tiền\s+ship|tien\s+ship|ship\s+bao\s+(?:nhiêu|nhieu|lâu|lau)|giao\s+bao\s+lâu|giao\s+bao\s+lau|có\s+freeship\s+không|co\s+freeship\s+khong)\b",
+    r"\b(?:how\s+much|what\s+is|what\s+are|how\s+long|when\s+will|where\s+is|is\s+it\s+in\s+stock|in\s+stock\s*\?|do\s+you\s+have\s+any"
+    r"|gia\s+bao\s+nhieu|bao\s+nhieu\s+tien|gia\s+sao|con\s+hang\s+(?:khong|ko|k)|con\s+(?:khong|ko|k)|het\s+hang\s+chua"
+    r"|phi\s+ship|tien\s+ship|ton\s+ship|tinh\s+ship|ship\s+bao\s+(?:nhieu|lau)|giao\s+bao\s+lau|bao\s+lau\s+(?:nhan|giao|toi|ve)|may\s+ngay\s+(?:nhan|giao|toi)"
+    r"|co\s+(?:duoc\s+)?(?:freeship|free\s+ship|mien\s+phi|bao\s+hanh|doi\s+tra|giam\s+gia|tang\s+kem|ton\s+ship|ship\s+cod)\b"
+    r"|bao\s+hanh\s+(?:khong|ko|k|bao\s+lau|may\s+thang)"
+    r"|doi\s+tra\s+(?:khong|ko|k|duoc|nhu\s+the\s+nao))\b",
     re.IGNORECASE,
 )
 PHONE_PATTERN = re.compile(
@@ -230,7 +268,21 @@ def is_bot_echo_text(text: str) -> bool:
 
 
 def is_vietnamese_text(text: str) -> bool:
-    return bool(VIETNAMESE_CHAR_PATTERN.search(text))
+    """Detect Vietnamese text across NFC/NFD accented input and unaccented Vietnamese."""
+    if not text:
+        return False
+    normalized = unicodedata.normalize("NFC", text)
+    if _VIETNAMESE_DIACRITIC_PATTERN.search(normalized):
+        return True
+    tokens = re.findall(r"[a-z]+", normalized.casefold())
+    if not tokens:
+        return False
+    strong_vi = sum(1 for tok in tokens if tok in _VI_STRONG_WORDS)
+    en_hits = sum(1 for tok in tokens if tok in _EN_STOPWORDS)
+    if strong_vi >= 1 and en_hits <= strong_vi + 1:
+        return True
+    soft_vi = sum(1 for tok in tokens if tok in _VI_SOFT_WORDS)
+    return soft_vi >= 2 and en_hits == 0
 
 
 def is_pure_compliment(text: str) -> bool:

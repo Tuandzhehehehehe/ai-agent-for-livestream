@@ -272,7 +272,13 @@ def fallback_livestream_draft(text: str) -> tuple[Intent, AnswerDraftResponse] |
                 f"Shop hỗ trợ xem xét đổi/trả hàng trong vòng {STORE_POLICY['return_days']} ngày kể từ khi nhận hàng."
             )
         else:
-            reply_body = f"Thông tin {top.title}: {top.excerpt}"
+            from backend.ollama_provider import generate_answer_with_ollama
+
+            ollama_vi = generate_answer_with_ollama(
+                cleaned,
+                evidence=(f"[{top.source_type}:{top.source_id}] {top.title}: {top.excerpt}",),
+            )
+            reply_body = ollama_vi or f"Thông tin {top.title}: {top.excerpt}"
     else:
         reply_body = top.excerpt
     return (
@@ -604,6 +610,7 @@ async def _handle_product_live_qa(ctx: LiveQAContext) -> bool:
             "?" in ctx.raw_text
             or "？" in ctx.raw_text
             or bool(QA_PATTERNS["product_info_vi"].search(ctx.unaccented))
+            or bool(QA_PATTERNS["product_info_en"].search(ctx.unaccented))
         )
     ) or (
         (not ctx.is_vi) and bool(QA_PATTERNS["product_info_en"].search(ctx.unaccented))
@@ -745,9 +752,9 @@ async def _handle_unavailable_product_qa(ctx: LiveQAContext) -> bool:
 # Ordered extensible live Q&A pipeline — add new Q&A capabilities here
 _LIVE_QA_HANDLERS: tuple[LiveQAHandler, ...] = (
     _handle_catalog_list_qa,
-    _handle_product_live_qa,
     _handle_shipping_policy_qa,
     _handle_return_policy_qa,
+    _handle_product_live_qa,
     _handle_unavailable_product_qa,
 )
 

@@ -86,6 +86,14 @@ class OllamaProvider:
         if not question or not evidence:
             return None
 
+        from backend.order_parser import is_vietnamese_text
+
+        is_vi = is_vietnamese_text(question)
+        lang_instruction = (
+            "LANGUAGE REQUIREMENT: The customer asked in Vietnamese. You MUST reply entirely in natural, polite Vietnamese (Tiếng Việt), translating any English evidence into Vietnamese. Never answer in English."
+            if is_vi
+            else "LANGUAGE REQUIREMENT: Reply in the exact same language as the customer's question (English if the question is in English)."
+        )
         evidence_block = "\n\n".join(f"[{index}] {item}" for index, item in enumerate(evidence, start=1))
         payload = {
             "model": self.model,
@@ -96,6 +104,7 @@ class OllamaProvider:
                     "role": "system",
                     "content": (
                         "You are a support assistant for a synthetic livestream demo. "
+                        f"{lang_instruction} "
                         "Answer only from the supplied evidence. In Vietnamese livestream chat, phrases like "
                         "'tôi mua 20 <sản phẩm>' or 'mình mua <sản phẩm>' mean present purchase intent ('tôi muốn mua'), "
                         "NOT past tense ('tôi đã mua'), unless 'đã' or a past time expression is explicitly stated. "
@@ -108,6 +117,7 @@ class OllamaProvider:
                     "role": "user",
                     "content": (
                         f"Question: {question}\n\nEvidence:\n{evidence_block}\n\n"
+                        f"{lang_instruction} "
                         "Reply in plain language with a short answer grounded only in the evidence. "
                         "If the evidence is missing, say that the information is uncertain and needs review."
                     ),
