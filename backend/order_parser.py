@@ -104,10 +104,6 @@ _BUY_ALL_PATTERN = re.compile(
     r"\b(?:tất\s+cả|tat\s+ca|toàn\s+bộ|toan\s+bo|hết\s+luôn|het\s+luon|(?:mua|chốt|chot|đặt|dat|lấy|lay)\s+hết|(?:mua|chot|dat|lay)\s+het|all\s+(?:of\s+)?(?:the\s+|remaining\s+)?|buy\s+all|take\s+all|order\s+all|everything\s+left|all\s+remaining)\b",
     re.IGNORECASE,
 )
-# NOTE (interim workaround): Expanding _INFO_INQUIRY_PATTERN is a temporary regex hack
-# to reduce false-positive orders on inquiry comments containing buy verbs (e.g. "mua ... co freeship ko").
-# Regex rules cannot exhaustively cover natural-language ambiguity; an LLM-based intent
-# disambiguation layer is needed for a proper root-cause solution.
 _INFO_INQUIRY_PATTERN = re.compile(
     r"\b(?:how\s+much|what\s+is|what\s+are|how\s+long|when\s+will|where\s+is|is\s+it\s+in\s+stock|in\s+stock\s*\?|do\s+you\s+have\s+any"
     r"|gia\s+bao\s+nhieu|bao\s+nhieu\s+tien|gia\s+sao|con\s+hang\s+(?:khong|ko|k)|con\s+(?:khong|ko|k)|het\s+hang\s+chua"
@@ -282,7 +278,7 @@ def is_vietnamese_text(text: str) -> bool:
     if strong_vi >= 1 and en_hits <= strong_vi + 1:
         return True
     soft_vi = sum(1 for tok in tokens if tok in _VI_SOFT_WORDS)
-    return soft_vi >= 2 and en_hits == 0
+    return (soft_vi >= 2 and en_hits == 0) or (soft_vi >= 3 and soft_vi >= en_hits * 2)
 
 
 def is_pure_compliment(text: str) -> bool:
