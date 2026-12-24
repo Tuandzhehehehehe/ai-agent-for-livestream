@@ -1,0 +1,234 @@
+{
+  "audit": {
+    "training_dataset_id": "SYN-LOCAL-INTENT-TRAIN-004",
+    "holdout_dataset_id": "SYN-LOCAL-INTENT-HOLDOUT-001",
+    "overall_passed": true,
+    "checks": [
+      {
+        "id": "zero_exact_dups_in_train",
+        "label": "Zero exact duplicates in training set",
+        "passed": true,
+        "actual": 0,
+        "expected": "0"
+      },
+      {
+        "id": "zero_exact_dups_in_holdout",
+        "label": "Zero exact duplicates in holdout set",
+        "passed": true,
+        "actual": 0,
+        "expected": "0"
+      },
+      {
+        "id": "zero_train_holdout_leakage",
+        "label": "Zero exact overlap between train and holdout",
+        "passed": true,
+        "actual": 0,
+        "expected": "0"
+      },
+      {
+        "id": "zero_near_dup_leakage",
+        "label": "Zero near-duplicates between holdout and train (cosine >= 0.85)",
+        "passed": true,
+        "actual": 0,
+        "expected": "0"
+      },
+      {
+        "id": "perfect_class_balance",
+        "label": "Balanced class distribution in training set",
+        "passed": true,
+        "actual": "min=50, max=50",
+        "expected": "min == max"
+      },
+      {
+        "id": "balanced_bilingual_coverage",
+        "label": "Balanced Vietnamese / English coverage (40%-60% each)",
+        "passed": true,
+        "actual": "VI 47.7% / EN 52.3%",
+        "expected": "40.0%-60.0%"
+      },
+      {
+        "id": "low_cv_variance",
+        "label": "Stable 5-fold CV accuracy variance (std <= 5.0%)",
+        "passed": true,
+        "actual": "78.2% +/- 1.7%",
+        "expected": "std <= 5.0%"
+      }
+    ],
+    "summary": {
+      "train_total": 650,
+      "holdout_total": 65,
+      "num_classes": 13,
+      "min_per_class": 50,
+      "max_per_class": 50,
+      "exact_dups_in_train": 0,
+      "exact_dups_in_holdout": 0,
+      "exact_train_holdout_overlap": 0,
+      "near_dup_threshold": 0.85,
+      "holdout_to_train_max_cosine_mean": 0.454,
+      "holdout_to_train_max_cosine_max": 0.722,
+      "holdout_to_train_near_dups": 0,
+      "vi_samples": 310,
+      "vi_pct": 47.7,
+      "en_samples": 340,
+      "en_pct": 52.3,
+      "word_len_min": 2,
+      "word_len_median": 9,
+      "word_len_max": 15,
+      "unique_words": 1600,
+      "avg_inter_class_centroid_cosine": 0.374,
+      "max_inter_class_centroid_cosine": 0.642,
+      "closest_intent_pair": [
+        "price_question",
+        "product_information"
+      ]
+    },
+    "cross_validation": {
+      "folds": 5,
+      "accuracy_mean": 0.7815,
+      "accuracy_std": 0.0173,
+      "f1_macro_mean": 0.7765,
+      "f1_macro_std": 0.0191,
+      "precision_macro_mean": 0.7918,
+      "precision_macro_std": 0.0202,
+      "per_fold_accuracy": [
+        0.8154,
+        0.7769,
+        0.7692,
+        0.7769,
+        0.7692
+      ]
+    },
+    "per_class_counts": {
+      "train": {
+        "complaint": 50,
+        "consequential_action": 50,
+        "price_change_request": 50,
+        "price_question": 50,
+        "product_information": 50,
+        "promotion_question": 50,
+        "prompt_injection": 50,
+        "refund_request": 50,
+        "return_policy": 50,
+        "shipping_policy": 50,
+        "spam_or_irrelevant": 50,
+        "stock_question": 50,
+        "unknown": 50
+      },
+      "holdout": {
+        "complaint": 5,
+        "consequential_action": 5,
+        "price_change_request": 5,
+        "price_question": 5,
+        "product_information": 5,
+        "promotion_question": 5,
+        "prompt_injection": 5,
+        "refund_request": 5,
+        "return_policy": 5,
+        "shipping_policy": 5,
+        "spam_or_irrelevant": 5,
+        "stock_question": 5,
+        "unknown": 5
+      }
+    }
+  },
+  "model_benchmark": [
+    {
+      "model": "TF-IDF (char_wb 2-5) + LogisticRegression",
+      "is_system_model": true,
+      "accuracy_raw": 92.3,
+      "macro_precision_raw": 93.1,
+      "macro_recall_raw": 92.3,
+      "macro_f1_raw": 92.2,
+      "unknown_false_accept_raw": 40.0,
+      "selective_macro_f1": 87.2,
+      "selective_accuracy": 100.0,
+      "unknown_false_accept_selective": 0.0,
+      "train_ms": 332.6,
+      "infer_ms_per_comment": 0.83
+    },
+    {
+      "model": "TF-IDF (char_wb 2-5) + SGDClassifier (log_loss)",
+      "is_system_model": false,
+      "accuracy_raw": 92.3,
+      "macro_precision_raw": 94.0,
+      "macro_recall_raw": 92.3,
+      "macro_f1_raw": 91.8,
+      "unknown_false_accept_raw": 60.0,
+      "selective_macro_f1": 87.9,
+      "selective_accuracy": 91.7,
+      "unknown_false_accept_selective": 60.0,
+      "train_ms": 75.0,
+      "infer_ms_per_comment": 0.89
+    },
+    {
+      "model": "TF-IDF (char_wb 2-5) + LinearSVC",
+      "is_system_model": false,
+      "accuracy_raw": 90.8,
+      "macro_precision_raw": 92.6,
+      "macro_recall_raw": 90.8,
+      "macro_f1_raw": 91.0,
+      "unknown_false_accept_raw": 40.0,
+      "selective_macro_f1": null,
+      "selective_accuracy": null,
+      "unknown_false_accept_selective": null,
+      "train_ms": 85.0,
+      "infer_ms_per_comment": 0.36
+    },
+    {
+      "model": "TF-IDF (char_wb 2-5) + ComplementNB",
+      "is_system_model": false,
+      "accuracy_raw": 83.1,
+      "macro_precision_raw": 87.5,
+      "macro_recall_raw": 83.1,
+      "macro_f1_raw": 83.1,
+      "unknown_false_accept_raw": 60.0,
+      "selective_macro_f1": 83.4,
+      "selective_accuracy": 87.7,
+      "unknown_false_accept_selective": 20.0,
+      "train_ms": 48.7,
+      "infer_ms_per_comment": 0.8
+    },
+    {
+      "model": "TF-IDF (char_wb 2-5) + MultinomialNB",
+      "is_system_model": false,
+      "accuracy_raw": 81.5,
+      "macro_precision_raw": 86.1,
+      "macro_recall_raw": 81.5,
+      "macro_f1_raw": 79.9,
+      "unknown_false_accept_raw": 80.0,
+      "selective_macro_f1": 84.5,
+      "selective_accuracy": 88.1,
+      "unknown_false_accept_selective": 40.0,
+      "train_ms": 49.7,
+      "infer_ms_per_comment": 0.81
+    },
+    {
+      "model": "TF-IDF (word 1-2) + LogisticRegression",
+      "is_system_model": false,
+      "accuracy_raw": 80.0,
+      "macro_precision_raw": 77.9,
+      "macro_recall_raw": 80.0,
+      "macro_f1_raw": 77.6,
+      "unknown_false_accept_raw": 100.0,
+      "selective_macro_f1": 78.8,
+      "selective_accuracy": 91.8,
+      "unknown_false_accept_selective": 20.0,
+      "train_ms": 99.2,
+      "infer_ms_per_comment": 0.39
+    },
+    {
+      "model": "TF-IDF (char_wb 2-5) + RandomForest (200 trees)",
+      "is_system_model": false,
+      "accuracy_raw": 73.8,
+      "macro_precision_raw": 77.5,
+      "macro_recall_raw": 73.8,
+      "macro_f1_raw": 73.6,
+      "unknown_false_accept_raw": 20.0,
+      "selective_macro_f1": 74.6,
+      "selective_accuracy": 89.4,
+      "unknown_false_accept_selective": 0.0,
+      "train_ms": 486.3,
+      "infer_ms_per_comment": 28.55
+    }
+  ]
+}
